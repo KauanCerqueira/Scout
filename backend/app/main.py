@@ -56,6 +56,7 @@ from .core.onboarding import (
     list_sessions,
     research_salary,
     save_answers,
+    suggest_careers,
     upload_resume,
 )
 from .core.safety import (
@@ -198,6 +199,11 @@ async def upload_onboarding_resume(profile_id: str, onboarding_id: str, file: Up
 @app.put("/profiles/{profile_id}/onboarding/{onboarding_id}/answers", response_model=OnboardingSessionRead)
 def update_onboarding_answers(profile_id: str, onboarding_id: str, data: OnboardingAnswerUpdate, session: Session = Depends(get_session)) -> OnboardingSessionRead:
     return save_answers(session, profile_id, onboarding_id, data)
+
+
+@app.post("/profiles/{profile_id}/onboarding/{onboarding_id}/career-suggestions", response_model=OnboardingSessionRead)
+def create_career_suggestions(profile_id: str, onboarding_id: str, session: Session = Depends(get_session)) -> OnboardingSessionRead:
+    return suggest_careers(session, profile_id, onboarding_id)
 
 
 @app.post("/profiles/{profile_id}/onboarding/{onboarding_id}/salary-research", response_model=OnboardingSessionRead)

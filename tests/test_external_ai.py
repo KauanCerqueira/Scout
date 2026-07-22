@@ -94,6 +94,33 @@ def test_salary_research_treats_subdomains_as_one_source(monkeypatch) -> None:
     assert result["manual_salary_required"] is True
 
 
+def test_suggest_career_paths_returns_deepseek_suggestions(monkeypatch) -> None:
+    monkeypatch.setattr(external_ai, "_secret", lambda _service: "fixture-key")
+    monkeypatch.setattr(
+        external_ai,
+        "_deepseek_json",
+        lambda _system, _user: {
+            "career_suggestions": [
+                {"role": "Desenvolvedora Python Pleno", "reason": "Experiencia confirmada em Python no curriculo"},
+                {"role": "Engenheira de Automacao", "reason": "Projetos de automacao com Selenium/Playwright"},
+            ]
+        },
+    )
+
+    suggestions = external_ai.suggest_career_paths({"attributes": {"experiencia_confirmada": ["Python"]}})
+
+    assert len(suggestions) == 2
+    assert suggestions[0]["role"] == "Desenvolvedora Python Pleno"
+    assert "reason" in suggestions[0]
+
+
+def test_suggest_career_paths_returns_empty_list_for_malformed_response(monkeypatch) -> None:
+    monkeypatch.setattr(external_ai, "_secret", lambda _service: "fixture-key")
+    monkeypatch.setattr(external_ai, "_deepseek_json", lambda _system, _user: {"career_suggestions": "not-a-list"})
+
+    assert external_ai.suggest_career_paths({}) == []
+
+
 def test_salary_research_requires_both_sources_to_support_a_bound(monkeypatch) -> None:
     results = [
         {"url": "https://salarios.example/a", "title": "Fonte A", "content": "Faixa salarial mensal: R$ 6.000 a R$ 9.000"},

@@ -39,6 +39,7 @@ from .external_ai import (
     external_salary_research,
     extract_resume_proposal,
     generate_profile_questions,
+    suggest_career_paths,
 )
 
 MAX_RESUME_BYTES = 8 * 1024 * 1024
@@ -64,13 +65,16 @@ def _read(session: OnboardingSession) -> dict:
 
 def create_session(session: Session, data: OnboardingSessionCreate) -> dict:
     profile = Profile()
-    version = ProfileVersion(profile_id=profile.id, number=1, label=data.label, profession=data.profession)
+    # Placeholder atÃ© o currÃ­culo ser extraÃ­do e a pessoa confirmar nome/profissÃ£o reais no fim do wizard.
+    version = ProfileVersion(profile_id=profile.id, number=1, label="Rascunho sem currÃ­culo", profession="A definir")
     profile.current_version_id = version.id
+    session.add_all([profile, version, ProfileSettings(profile_id=profile.id)])
+    session.flush()  # garante profile/version persistidos antes do FK de onboarding_sessions
     wizard = OnboardingSession(
         profile_id=profile.id,
         external_processing_notice_at=datetime.now(UTC) if data.external_processing_notice_shown else None,
     )
-    session.add_all([profile, version, ProfileSettings(profile_id=profile.id), wizard])
+    session.add(wizard)
     session.commit()
     session.refresh(wizard)
     return _read(wizard)
@@ -176,10 +180,9 @@ def save_answers(session: Session, profile_id: str, onboarding_id: str, data: On
     return _read(wizard)
 
 
-def research_salary(session: Session, profile_id: str, onboarding_id: str, data: SalaryResearchRequest) -> dict:
-    wizard = get_session_or_404(session, profile_id, onboarding_id)
+def _salary_for_role(session: Session, target_role: str, location: str | None) -> dict:
     jobs = session.exec(
-        select(Job).where(Job.salary_min_brl.is_not(None), Job.salary_max_brl.is_not(None), Job.title.contains(data.target_role))
+        select(Job).where(Job.salary_min_brl.is_not(None), Job.salary_max_brl.is_not(None), Job.title.contains(target_role))
     ).all()
     evidence = [
         {"origin": "historico_scout", "source": job.source, "url": job.url, "title": job.title, "min_brl": job.salary_min_brl, "max_brl": job.salary_max_brl}
@@ -189,18 +192,42 @@ def research_salary(session: Session, profile_id: str, onboarding_id: str, data:
     if len(independent_sources) >= 2:
         minimums = [item["min_brl"] for item in evidence if item["min_brl"] is not None]
         maximums = [item["max_brl"] for item in evidence if item["max_brl"] is not None]
-        result = {"origin": "historico_scout", "evidence": evidence, "suggested_min_brl": min(minimums), "suggested_max_brl": max(maximums), "manual_salary_required": False}
-    else:
-        try:
-            result = external_salary_research(data.target_role, data.location)
-        except (ExternalAIUnavailable, httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError):
-            result = {"origin": "insuficiente", "evidence": evidence, "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True, "message": "EvidÃªncia insuficiente. Configure Tavily e DeepSeek, ou informe a faixa manualmente."}
-    wizard.salary_research = result
+        return {"origin": "historico_scout", "evidence": evidence, "suggested_min_brl": min(minimums), "suggested_max_brl": max(maximums), "manual_salary_required": False}
+    try:
+        return external_salary_research(target_role, location)
+    except (ExternalAIUnavailable, httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError):
+        return {"origin": "insuficiente", "evidence": evidence, "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True, "message": "EvidÃªncia insuficiente. Configure Tavily e DeepSeek, ou informe a faixa manualmente."}
+
+
+def research_salary(session: Session, profile_id: str, onboarding_id: str, data: SalaryResearchRequest) -> dict:
+    wizard = get_session_or_404(session, profile_id, onboarding_id)
+    wizard.salary_research = _salary_for_role(session, data.target_role, data.location)
     wizard.stage = OnboardingStage.READY
     wizard.updated_at = datetime.now(UTC)
     session.add(wizard)
     session.commit()
     session.refresh(wizard)
+    return _read(wizard)
+
+
+def suggest_careers(session: Session, profile_id: str, onboarding_id: str) -> dict:
+    wizard = get_session_or_404(session, profile_id, onboarding_id)
+    proposal = dict(wizard.extracted_proposal)
+    if not proposal.get("career_suggestions"):
+        try:
+            suggestions = suggest_career_paths(proposal)
+        except (ExternalAIUnavailable, httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError):
+            suggestions = []
+        for suggestion in suggestions:
+            role = str(suggestion.get("role", "")).strip()
+            if role:
+                suggestion["salary_research"] = _salary_for_role(session, role, None)
+        proposal["career_suggestions"] = suggestions
+        wizard.extracted_proposal = proposal
+        wizard.updated_at = datetime.now(UTC)
+        session.add(wizard)
+        session.commit()
+        session.refresh(wizard)
     return _read(wizard)
 
 
@@ -236,7 +263,9 @@ def confirm_session(session: Session, profile_id: str, onboarding_id: str, data:
         for platform in SUPPORTED_PLATFORMS
         if session.exec(select(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == profile.id, ProfilePlatformConfig.platform == platform)).first() is None
     ]
-    session.add_all([version, settings, profile, wizard, *platform_configs, AuditLog(profile_id=profile.id, profile_version_id=version.id, event_type="onboarding_confirmado", payload={"onboarding_session_id": wizard.id})])
+    session.add_all([version, settings, profile])
+    session.flush()  # garante version persistida antes do FK do AuditLog
+    session.add_all([wizard, *platform_configs, AuditLog(profile_id=profile.id, profile_version_id=version.id, event_type="onboarding_confirmado", payload={"onboarding_session_id": wizard.id})])
     session.commit()
     session.refresh(wizard)
     return _read(wizard)

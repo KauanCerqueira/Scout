@@ -10,16 +10,30 @@ no painel web (Next.js).
 
 ## Fluxo
 
-1. **Upload do currículo** (.docx/.pdf) pelo painel. Antes do envio, o painel
-   mostra um aviso de que o arquivo será processado por DeepSeek e, se
-   necessário, Tavily; não há checkbox de consentimento separado.
+1. **Upload do currículo** (.docx/.pdf) pelo painel — é o primeiro e único
+   passo que a pessoa precisa fazer para começar; não há campo de nome ou
+   profissão para preencher antes disso. Antes do envio, o painel mostra um
+   aviso de que o arquivo será processado por DeepSeek e, se necessário,
+   Tavily; não há checkbox de consentimento separado.
 2. **Extração estruturada** via API do DeepSeek: lê o currículo inteiro e
-   mapeia o conteúdo para os campos do `Perfil` — formação, experiência,
-   idiomas, certificações, projetos, etc. — no bloco `atributos` livre (ver
+   extrai `full_name` e `profession_headline` (nome e título profissional
+   tais como escritos no currículo, nunca inferidos) além de mapear o
+   conteúdo para os campos do `Perfil` — formação, experiência, idiomas,
+   certificações, projetos, etc. — no bloco `atributos` livre (ver
    [docs/context/profile/context.md](../profile/context.md)) mais os campos
    estruturados que já constarem no documento (cargos-alvo aparente,
-   localização).
-3. **Geração de perguntas personalizadas** (o número varia, algo entre 10 e
+   localização). Nome e profissão extraídos vêm pré-preenchidos na tela de
+   revisão, mas só são gravados no perfil quando a pessoa confirma (mesmo
+   padrão usado para os gaps sugeridos).
+3. **Sugestão de cargos/profissões** (opcional, sob demanda): a pessoa pode
+   pedir ao DeepSeek uma lista curta (3 a 5) de cargos plausíveis com base
+   apenas nos fatos já extraídos do currículo — nunca propondo um cargo que
+   exigiria a pessoa parecer ter algo que não tem. Cada sugestão vem com uma
+   razão citando um fato específico do currículo, e a mesma pesquisa salarial
+   do passo 5 (histórico do Scout primeiro, Tavily como fallback) roda para
+   cada cargo sugerido individualmente. A pessoa escolhe quais sugestões (se
+   alguma) viram cargos-alvo — nada é adicionado automaticamente.
+4. **Geração de perguntas personalizadas** (o número varia, algo entre 10 e
    50, conforme a área/nicho identificado): a IA pergunta o que não dá para
    inferir do currículo com segurança, cobrindo pelo menos:
    - Faixa salarial aceitável.
@@ -31,7 +45,8 @@ no painel web (Next.js).
      antes de qualquer gap entrar no perfil. A IA nunca decide sozinha o que
      é um gap — ver a regra inegociável em
      [docs/context/scoring/context.md](../scoring/context.md).
-4. **Pesquisa de faixa salarial de mercado**, em duas etapas, nesta ordem:
+5. **Pesquisa de faixa salarial de mercado** (para os cargos-alvo escolhidos),
+   em duas etapas, nesta ordem:
    1. **Primária: vagas reais já coletadas pelo próprio Scout.** Consulta o
       histórico de `Vaga` (de qualquer perfil, não só o que está sendo
       criado) filtrando por cargos/área comparáveis, usando a faixa
@@ -54,7 +69,7 @@ no painel web (Next.js).
    scoring automaticamente; quem decide a faixa salarial aceitável do
    perfil continua sendo a própria pessoa, olhando a estimativa como
    referência.
-5. A pessoa pode editar mínimo e máximo da faixa sugerida antes de confirmar.
+6. A pessoa pode editar mínimo e máximo da faixa sugerida antes de confirmar.
    Ao final, o `Perfil` é salvo com os campos estruturados confirmados pela
    pessoa (não só sugeridos pela IA) e o bloco `atributos` extraído do
    currículo.

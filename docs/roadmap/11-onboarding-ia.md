@@ -6,15 +6,26 @@ Contexto de domínio relevante: [docs/context/onboarding/context.md](../context/
 
 ## Objetivo
 
-Criar perfis pelo wizard no painel: upload de currículo DOCX/PDF → extração via
-DeepSeek → perguntas personalizadas → pesquisa de faixa salarial com fontes
+Criar perfis pelo wizard no painel: upload de currículo DOCX/PDF (primeiro e
+único passo pra começar, sem nome/profissão pedidos antes) → extração via
+DeepSeek (inclui nome e profissão) → sugestão opcional de cargos com faixa
+salarial → perguntas personalizadas → pesquisa de faixa salarial com fontes
 citadas → perfil salvo.
 
 ## Tarefas
 
 - [x] Implementar extração local DOCX/PDF com adaptador DeepSeek opcional
       para extrair conteúdo estruturado do currículo (.docx e .pdf) e
-      mapear para os campos do `Perfil`.
+      mapear para os campos do `Perfil`, incluindo `full_name` e
+      `profession_headline` (nome e profissão como escritos no currículo,
+      nunca inferidos) — pré-preenchidos na revisão, confirmados pela pessoa
+      antes de gravar.
+- [x] Implementar sugestão de cargos/profissões: endpoint dedicado que pede
+      ao DeepSeek 3-5 cargos plausíveis com base só nos fatos já extraídos
+      (cada um com uma razão citando o currículo), roda a mesma pesquisa
+      salarial para cada cargo sugerido, e cacheia o resultado na sessão
+      (não recalcula em chamadas repetidas). A pessoa escolhe quais
+      sugestões viram cargos-alvo.
 - [x] Implementar gerador de perguntas com DeepSeek e fallback seguro
       perguntas personalizadas (faixa salarial, modelo de trabalho,
       cargos-alvo, sugestão de gaps para a pessoa confirmar) com base no

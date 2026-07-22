@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Image from "next/image";
 
 const api = process.env.NEXT_PUBLIC_SCOUT_API_URL ?? "http://127.0.0.1:8000";
 
@@ -13,11 +14,12 @@ type Platform = { id: string; platform: string; discovery_enabled: boolean; subm
 type ProposedGap = { id: string; label: string; reason?: string };
 type Evidence = { source?: string; title?: string; url?: string; min_brl?: number; max_brl?: number; origin?: string };
 type SalaryResearch = { origin?: string; evidence?: Evidence[]; suggested_min_brl?: number | null; suggested_max_brl?: number | null; manual_salary_required?: boolean; message?: string };
+type CareerSuggestion = { role: string; reason?: string; salary_research?: SalaryResearch };
 type Wizard = {
   id: string;
   profile_id: string;
   stage: string;
-  extracted_proposal: { source?: string; attributes?: Record<string, unknown>; target_roles_suggested?: unknown; locations_suggested?: unknown; proposed_gaps?: ProposedGap[]; missing_fields?: unknown };
+  extracted_proposal: { source?: string; full_name?: string | null; profession_headline?: string | null; attributes?: Record<string, unknown>; target_roles_suggested?: unknown; locations_suggested?: unknown; proposed_gaps?: ProposedGap[]; missing_fields?: unknown; career_suggestions?: CareerSuggestion[] };
   questions: { id?: string; prompt?: string; required?: boolean }[];
   answers: Record<string, unknown>;
   salary_research: SalaryResearch;
@@ -105,7 +107,8 @@ export default function Home() {
     const resumable = profile?.status === "rascunho" ? nextWizards.find((item) => item.stage !== "confirmado") ?? null : null;
     setWizard(resumable);
     if (resumable) {
-      if (activeVersion) { setLabel(activeVersion.label); setProfession(activeVersion.profession); }
+      setLabel(typeof resumable.extracted_proposal.full_name === "string" ? resumable.extracted_proposal.full_name ?? "" : "");
+      setProfession(typeof resumable.extracted_proposal.profession_headline === "string" ? resumable.extracted_proposal.profession_headline ?? "" : "");
       setRoles((stringList(resumable.answers.target_roles).length ? stringList(resumable.answers.target_roles) : stringList(resumable.extracted_proposal.target_roles_suggested)).join(", "));
       setLocations((stringList(resumable.answers.locations).length ? stringList(resumable.answers.locations) : stringList(resumable.extracted_proposal.locations_suggested)).join(", ") || "Brasil");
       setWorkModels(stringList(resumable.answers.work_models).join(", ") || "remoto, híbrido, presencial");
@@ -141,29 +144,45 @@ export default function Home() {
   useEffect(() => { loadProfiles().catch((error) => setMessage(error.message)); }, []);
   useEffect(() => { if (selectedId) { window.localStorage.setItem("scout.activeProfile", selectedId); loadProfileData(selectedId).catch((error) => setMessage(error.message)); } }, [selectedId]);
 
-  async function startOnboarding(event: FormEvent) {
+  async function processResumeUpload(target: Wizard, file: File) {
+    const form = new FormData(); form.append("file", file);
+    const next = await request<Wizard>(`/profiles/${target.profile_id}/onboarding/${target.id}/resume`, { method: "POST", body: form });
+    setWizard(next);
+    setLabel(typeof next.extracted_proposal.full_name === "string" ? next.extracted_proposal.full_name ?? "" : "");
+    setProfession(typeof next.extracted_proposal.profession_headline === "string" ? next.extracted_proposal.profession_headline ?? "" : "");
+    const suggestedRoles = stringList(next.extracted_proposal.target_roles_suggested);
+    const suggestedLocations = stringList(next.extracted_proposal.locations_suggested);
+    if (suggestedRoles.length) setRoles(suggestedRoles.join(", "));
+    if (suggestedLocations.length) setLocations(suggestedLocations.join(", "));
+    setGapDecisions({});
+    setResumeFile(null);
+    setMessage("Currículo extraído. Confirme nome e profissão, decida cada gap e veja os cargos sugeridos antes da pesquisa salarial.");
+  }
+
+  async function sendResume(event: FormEvent) {
     event.preventDefault();
+    if (!resumeFile) return;
     try {
-      const next = await request<Wizard>("/profiles/onboarding", { method: "POST", body: JSON.stringify({ label, profession, external_processing_notice_shown: true }) });
-      setWizard(next); setSelectedId(next.profile_id); await loadProfiles(next.profile_id); setMessage("Rascunho criado. Envie o currículo para continuar.");
+      if (wizard && wizard.stage === "upload") {
+        await processResumeUpload(wizard, resumeFile);
+        return;
+      }
+      const created = await request<Wizard>("/profiles/onboarding", { method: "POST", body: JSON.stringify({ external_processing_notice_shown: true }) });
+      await loadProfiles(created.profile_id);
+      await processResumeUpload(created, resumeFile);
     } catch (error) { setMessage((error as Error).message); }
   }
 
-  async function uploadResume(event: FormEvent) {
-    event.preventDefault();
-    if (!wizard || !resumeFile) return;
-    const form = new FormData(); form.append("file", resumeFile);
+  async function suggestCareers() {
+    if (!wizard) return;
     try {
-      const next = await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/resume`, { method: "POST", body: form });
-      setWizard(next);
-      const suggestedRoles = stringList(next.extracted_proposal.target_roles_suggested);
-      const suggestedLocations = stringList(next.extracted_proposal.locations_suggested);
-      if (suggestedRoles.length) setRoles(suggestedRoles.join(", "));
-      if (suggestedLocations.length) setLocations(suggestedLocations.join(", "));
-      setGapDecisions({});
-      setMessage("Currículo extraído. Revise a proposta e decida cada gap antes da pesquisa salarial.");
-    }
-    catch (error) { setMessage((error as Error).message); }
+      setWizard(await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/career-suggestions`, { method: "POST" }));
+    } catch (error) { setMessage((error as Error).message); }
+  }
+
+  function useSuggestedRole(role: string) {
+    const current = split(roles);
+    if (!current.includes(role)) setRoles([...current, role].join(", "));
   }
 
   async function researchSalary(event: FormEvent) {
@@ -231,41 +250,224 @@ export default function Home() {
     catch (error) { setMessage((error as Error).message); }
   }
 
-  return <main>
-    <header><p className="eyebrow">Scout · local</p><h1>Controle de candidaturas</h1><p>Perfis, avaliações e safety ficam separados por perfil.</p></header>
-    {message && <p className="message">{message}</p>}
-    <section className="layout">
-      <aside className="card"><h2>Perfis</h2><select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}><option value="">Selecione</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.label} · {profile.status}</option>)}</select>
-        <form onSubmit={startOnboarding}><h3>Novo onboarding</h3><p className="notice">O currículo será processado localmente e poderá usar DeepSeek/Tavily quando as chaves forem configuradas.</p><input required value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Nome do perfil" /><input required value={profession} onChange={(event) => setProfession(event.target.value)} placeholder="Profissão ou área" /><button>Iniciar rascunho</button></form>
-        {wizard && wizard.stage === "upload" && <form onSubmit={uploadResume}><input required type="file" accept=".pdf,.docx" onChange={(event) => setResumeFile(event.target.files?.[0] ?? null)} /><button>Enviar currículo</button></form>}
-        {wizard && ["perguntas", "salario", "pronto"].includes(wizard.stage) && <div className="wizard">
-          <h3>Revisão do currículo</h3>
-          <p className="notice">Origem: {wizard.extracted_proposal.source ?? "extração local"}. Nada abaixo entra no perfil sem sua confirmação.</p>
-          {wizard.extracted_proposal.attributes && Object.keys(wizard.extracted_proposal.attributes).length > 0 && <details><summary>Fatos extraídos para revisão</summary><pre>{JSON.stringify(wizard.extracted_proposal.attributes, null, 2)}</pre></details>}
-          {wizard.questions.length > 0 && <details><summary>Perguntas geradas</summary><ul>{wizard.questions.map((question, index) => <li key={question.id ?? index}>{question.prompt ?? question.id}{question.required && " *"}</li>)}</ul></details>}
-          {wizard.stage !== "pronto" && <form onSubmit={researchSalary}>
-            <input required value={roles} onChange={(event) => setRoles(event.target.value)} placeholder="Cargos, separados por vírgula" />
-            <input required value={locations} onChange={(event) => setLocations(event.target.value)} placeholder="Localidades" />
-            <input required value={workModels} onChange={(event) => setWorkModels(event.target.value)} placeholder="Modelos de trabalho" />
-            <h3>Gaps sugeridos</h3>
-            {proposedGaps.length === 0 ? <p>Nenhum gap foi sugerido. Confirme eventuais gaps próprios abaixo.</p> : proposedGaps.map((gap) => <fieldset key={gap.id}><legend>{gap.label}</legend>{gap.reason && <small>{gap.reason}</small>}<label><input type="radio" name={`gap-${gap.id}`} checked={gapDecisions[gap.id] === "confirmado"} onChange={() => setGapDecisions((current) => ({ ...current, [gap.id]: "confirmado" }))} /> Confirmar como gap</label><label><input type="radio" name={`gap-${gap.id}`} checked={gapDecisions[gap.id] === "rejeitado"} onChange={() => setGapDecisions((current) => ({ ...current, [gap.id]: "rejeitado" }))} /> Rejeitar sugestão</label></fieldset>)}
-            <input value={knownGaps} onChange={(event) => setKnownGaps(event.target.value)} placeholder="Outros gaps confirmados, separados por vírgula" />
-            <button>Salvar revisão e pesquisar salário</button>
-          </form>}
-          {wizard.stage === "pronto" && <>
-            <div className="salary-result"><h3>Faixa salarial recomendada</h3>{wizard.salary_research.manual_salary_required ? <p>Sem duas fontes independentes; preencha a faixa manualmente.</p> : <p>Sugestão: R$ {wizard.salary_research.suggested_min_brl?.toLocaleString("pt-BR")} a R$ {wizard.salary_research.suggested_max_brl?.toLocaleString("pt-BR")}</p>}<p><small>Origem: {wizard.salary_research.origin ?? "não informada"}</small></p>{wizard.salary_research.evidence?.map((item, index) => <p key={`${item.url ?? item.source}-${index}`}>{item.url ? <a href={item.url} target="_blank" rel="noreferrer">{item.title || item.source || item.url}</a> : <span>{item.title || item.source || "Fonte"}</span>}{typeof item.min_brl === "number" && typeof item.max_brl === "number" && ` · R$ ${item.min_brl.toLocaleString("pt-BR")}–${item.max_brl.toLocaleString("pt-BR")}`}</p>)}</div>
-            <form onSubmit={confirmOnboarding}><input required type="number" min="0" value={salaryMin} onChange={(event) => setSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" /><input required type="number" min="0" value={salaryMax} onChange={(event) => setSalaryMax(event.target.value)} placeholder="Salário máximo BRL" /><select value={applicationMode} onChange={(event) => setApplicationMode(event.target.value)}><option value="manual">Revisão manual</option><option value="automatico">Automático</option></select><button>Confirmar faixa e ativar perfil</button></form>
-          </>}
-        </div>}
-      </aside>
-      <section className="content">{selectedId && safety ? <>
-        {currentVersion && <article className="card"><h2>Perfil-base</h2><form onSubmit={saveProfile}><input required value={editLabel} onChange={(event) => setEditLabel(event.target.value)} placeholder="Nome" /><input required value={editProfession} onChange={(event) => setEditProfession(event.target.value)} placeholder="Profissão" /><input value={editRoles} onChange={(event) => setEditRoles(event.target.value)} placeholder="Cargos-alvo" /><input value={editLocations} onChange={(event) => setEditLocations(event.target.value)} placeholder="Localidades" /><input value={editWorkModels} onChange={(event) => setEditWorkModels(event.target.value)} placeholder="Modelos de trabalho" /><input value={editGaps} onChange={(event) => setEditGaps(event.target.value)} placeholder="Gaps confirmados" /><div className="grid"><input type="number" min="0" value={editSalaryMin} onChange={(event) => setEditSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" /><input type="number" min="0" value={editSalaryMax} onChange={(event) => setEditSalaryMax(event.target.value)} placeholder="Salário máximo BRL" /></div><button>Salvar nova versão</button></form><details><summary>Histórico de versões ({versions.length})</summary>{versions.map((version) => <p key={version.id}><strong>v{version.number} · {version.label}</strong><br /><span>{new Date(version.created_at).toLocaleString("pt-BR")} · {version.target_roles.join(", ") || "sem cargos"}</span></p>)}</details></article>}
-        <div className="grid"><article className="card"><h2>Safety</h2><p><strong>{safety.automatic_submissions_today}</strong> envios automáticos hoje; restam {safety.remaining_submissions_today}.</p><button className={safety.kill_switch_enabled ? "danger" : ""} onClick={toggleKillSwitch}>{safety.kill_switch_enabled ? "Retomar automação" : "Pausar automação"}</button><form onSubmit={saveDailyLimit}><label>Teto diário</label><input type="number" min="0" value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /><button>Salvar teto</button></form></article>
-          <article className="card"><h2>Fila manual</h2>{reviews.length ? reviews.map((review) => <div className="review" key={review.id}><p>{review.reason} · {review.status}</p>{review.status === "pendente" && <div className="actions"><button onClick={() => decideReview(review, true)}>Aprovar</button><button className="danger" onClick={() => decideReview(review, false)}>Rejeitar</button></div>}</div>) : <p>Fila vazia.</p>}</article></div>
-        <article className="card"><h2>Plataformas</h2><div className="platform-grid">{platforms.map((platform) => <div className="platform" key={platform.id}><strong>{platform.platform}</strong><label><input type="checkbox" checked={platform.discovery_enabled} onChange={() => updatePlatform(platform, "discovery_enabled")} /> Discovery</label><p>Conta: {platform.account_configured ? "configurada no keyring" : "não configurada"}</p><label><input type="checkbox" checked={platform.submission_enabled} onChange={() => updatePlatform(platform, "submission_enabled")} /> Submission</label>{platform.automation_block_reason && <small>{platform.automation_block_reason}</small>}</div>)}</div></article>
-        <article className="card"><h2>Vaga manual (LinkedIn)</h2><p>O Scout apenas avalia e gera material; nunca acessa ou automatiza o LinkedIn.</p><form onSubmit={evaluateManualJob}><input required value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} placeholder="Título da vaga" /><textarea required value={jobText} onChange={(event) => setJobText(event.target.value)} placeholder="Cole a descrição completa da vaga" /><button>Avaliar vaga</button></form>{evaluation && <div className="result"><p>Score: {evaluation.score ?? "não calculado"} · {evaluation.decision} {evaluation.reason && `· ${evaluation.reason}`}</p>{evaluation.score !== null && <button onClick={generateMaterials}>Gerar currículo e respostas</button>}</div>}{materials && <div><a className="download" href={`${api}/profiles/${selectedId}/resumes/${materials.resume.id}/download`}>Baixar currículo DOCX</a>{materials.answers.map((answer) => <p key={answer.question}><strong>{answer.question}</strong><br />{answer.answer}</p>)}</div>}</article>
-        <article className="card"><h2>Auditoria</h2><form className="audit-filters" onSubmit={filterAudit}><label>De<input type="date" value={auditFrom} onChange={(event) => setAuditFrom(event.target.value)} /></label><label>Até<input type="date" value={auditTo} onChange={(event) => setAuditTo(event.target.value)} /></label><label>Plataforma<select value={auditPlatform} onChange={(event) => setAuditPlatform(event.target.value)}><option value="">Todas</option>{platforms.map((platform) => <option key={platform.platform} value={platform.platform}>{platform.platform}</option>)}</select></label><button>Filtrar auditoria</button></form>{audit.length ? audit.slice(0, 50).map((event) => <p key={event.id}>{event.event_type}{typeof event.payload.platform === "string" && ` · ${event.payload.platform}`} <span>{new Date(event.occurred_at).toLocaleString("pt-BR")}</span></p>) : <p>Nenhum evento para os filtros.</p>}</article>
-      </> : <article className="card"><h2>Comece por um perfil</h2><p>Crie ou selecione um perfil.</p></article>}</section>
-    </section>
-  </main>;
+  const pendingReviewCount = reviews.filter((review) => review.status === "pendente").length;
+
+  return <div className="shell">
+    <header className="topbar">
+      <div className="brand-lockup">
+        <Image className="brand-logo" src="/brand/scout-logo.png" alt="Scout" width={1444} height={469} priority />
+        <span className="brand-context">Painel local · candidaturas seguras</span>
+      </div>
+    </header>
+
+    <aside className="sidebar">
+      <div className="card profile-picker">
+        <span className="label">Perfil ativo</span>
+        <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+          <option value="">Selecione</option>
+          {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.label} · {profile.status}</option>)}
+        </select>
+      </div>
+
+      <div className="card">
+        <span className="title">Novo perfil por currículo</span>
+        <p className="notice">Envie o currículo — o Scout extrai nome, profissão e sugere cargos e faixa salarial. Nada é gravado sem sua confirmação.</p>
+        <form onSubmit={sendResume} className="upload-drop">
+          <input required type="file" accept=".pdf,.docx" onChange={(event) => setResumeFile(event.target.files?.[0] ?? null)} />
+          <button>Enviar currículo</button>
+        </form>
+      </div>
+    </aside>
+
+    <main className="main">
+      {message && <p className="message">{message}</p>}
+
+      {wizard && wizard.stage !== "confirmado" ? <div className="wizard-panel">
+        <div className="stepper">
+          <div className={`step ${wizard.stage === "upload" ? "active" : "done"}`}><span className="dot">1</span>Currículo</div>
+          <div className="rule" />
+          <div className={`step ${["perguntas", "salario"].includes(wizard.stage) ? "active" : wizard.stage === "pronto" ? "done" : ""}`}><span className="dot">2</span>Revisão</div>
+          <div className="rule" />
+          <div className={`step ${wizard.stage === "pronto" ? "active" : ""}`}><span className="dot">3</span>Confirmação</div>
+        </div>
+
+        {wizard.stage === "upload" && <article className="card">
+          <span className="title">Aguardando currículo</span>
+          <p className="hint">Envie o arquivo pela barra lateral para continuar este rascunho.</p>
+        </article>}
+
+        {["perguntas", "salario"].includes(wizard.stage) && <>
+          <article className="card wizard-card">
+            <span className="title">Revisão do currículo</span>
+            <p className="notice">Origem: {wizard.extracted_proposal.source ?? "extração local"}. Nada abaixo entra no perfil sem sua confirmação.</p>
+            <div className="field-row">
+              <label>Nome<input required value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Nome extraído do currículo" /></label>
+              <label>Profissão<input required value={profession} onChange={(event) => setProfession(event.target.value)} placeholder="Profissão extraída do currículo" /></label>
+            </div>
+            {wizard.extracted_proposal.attributes && Object.keys(wizard.extracted_proposal.attributes).length > 0 && <details><summary>Fatos extraídos para revisão</summary><pre>{JSON.stringify(wizard.extracted_proposal.attributes, null, 2)}</pre></details>}
+            {wizard.questions.length > 0 && <details><summary>Perguntas geradas</summary><ul>{wizard.questions.map((question, index) => <li key={question.id ?? index}>{question.prompt ?? question.id}{question.required && " *"}</li>)}</ul></details>}
+          </article>
+
+          <article className="card wizard-card">
+            <span className="title">Cargos sugeridos</span>
+            {!wizard.extracted_proposal.career_suggestions ? <button type="button" className="secondary" onClick={suggestCareers}>Sugerir cargos e faixa salarial</button>
+              : wizard.extracted_proposal.career_suggestions.length === 0 ? <p className="hint">Nenhuma sugestão disponível (configure DeepSeek). Informe os cargos manualmente abaixo.</p>
+              : <div className="suggestion-grid">{wizard.extracted_proposal.career_suggestions.map((suggestion, index) => <div className="suggestion-card" key={`${suggestion.role}-${index}`}>
+                <span className="role">{suggestion.role}</span>
+                {suggestion.reason && <p className="hint">{suggestion.reason}</p>}
+                {suggestion.salary_research?.manual_salary_required ? <p className="hint">Sem faixa confiável ainda para este cargo.</p>
+                  : <p className="salary-line">R$ {suggestion.salary_research?.suggested_min_brl?.toLocaleString("pt-BR")} – {suggestion.salary_research?.suggested_max_brl?.toLocaleString("pt-BR")}<br /><span className="hint">{suggestion.salary_research?.origin === "historico_scout" ? "vagas reais do Scout" : "busca externa"}</span></p>}
+                <button type="button" className="secondary" onClick={() => useSuggestedRole(suggestion.role)}>Usar este cargo</button>
+              </div>)}</div>}
+          </article>
+
+          <article className="card wizard-card">
+            <span className="title">Cargos-alvo, gaps e modelo de trabalho</span>
+            <form onSubmit={researchSalary}>
+              <div className="field-row">
+                <input required value={roles} onChange={(event) => setRoles(event.target.value)} placeholder="Cargos, separados por vírgula" />
+                <input required value={locations} onChange={(event) => setLocations(event.target.value)} placeholder="Localidades" />
+              </div>
+              <input required value={workModels} onChange={(event) => setWorkModels(event.target.value)} placeholder="Modelos de trabalho" />
+              <span className="title">Gaps sugeridos</span>
+              {proposedGaps.length === 0 ? <p className="hint">Nenhum gap foi sugerido. Confirme eventuais gaps próprios abaixo.</p> : proposedGaps.map((gap) => <fieldset className="gap-choice" key={gap.id}>
+                <legend>{gap.label}</legend>
+                {gap.reason && <span className="hint">{gap.reason}</span>}
+                <div className="toggle-row">
+                  <label><input type="radio" name={`gap-${gap.id}`} checked={gapDecisions[gap.id] === "confirmado"} onChange={() => setGapDecisions((current) => ({ ...current, [gap.id]: "confirmado" }))} /> É um gap</label>
+                  <label><input type="radio" name={`gap-${gap.id}`} checked={gapDecisions[gap.id] === "rejeitado"} onChange={() => setGapDecisions((current) => ({ ...current, [gap.id]: "rejeitado" }))} /> Não é</label>
+                </div>
+              </fieldset>)}
+              <input value={knownGaps} onChange={(event) => setKnownGaps(event.target.value)} placeholder="Outros gaps confirmados, separados por vírgula" />
+              <button>Salvar revisão e pesquisar salário</button>
+            </form>
+          </article>
+        </>}
+
+        {wizard.stage === "pronto" && <article className="card wizard-card">
+          <span className="title">Faixa salarial e confirmação</span>
+          <div className="salary-result">
+            {wizard.salary_research.manual_salary_required ? <p>Sem duas fontes independentes; preencha a faixa manualmente.</p> : <p>Sugestão: R$ {wizard.salary_research.suggested_min_brl?.toLocaleString("pt-BR")} a R$ {wizard.salary_research.suggested_max_brl?.toLocaleString("pt-BR")}</p>}
+            <p className="hint">Origem: {wizard.salary_research.origin ?? "não informada"}</p>
+            {wizard.salary_research.evidence?.map((item, index) => <p key={`${item.url ?? item.source}-${index}`} className="hint">
+              {item.url ? <a href={item.url} target="_blank" rel="noreferrer">{item.title || item.source || item.url}</a> : <span>{item.title || item.source || "Fonte"}</span>}
+              {typeof item.min_brl === "number" && typeof item.max_brl === "number" && ` · R$ ${item.min_brl.toLocaleString("pt-BR")}–${item.max_brl.toLocaleString("pt-BR")}`}
+            </p>)}
+          </div>
+          <form onSubmit={confirmOnboarding}>
+            <div className="field-row">
+              <input required type="number" min="0" value={salaryMin} onChange={(event) => setSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" />
+              <input required type="number" min="0" value={salaryMax} onChange={(event) => setSalaryMax(event.target.value)} placeholder="Salário máximo BRL" />
+            </div>
+            <select value={applicationMode} onChange={(event) => setApplicationMode(event.target.value)}><option value="manual">Revisão manual</option><option value="automatico">Automático</option></select>
+            <button>Confirmar faixa e ativar perfil</button>
+          </form>
+        </article>}
+      </div> : selectedId && safety ? <>
+        <div className="status-strip">
+          <div className="status-cell">
+            <span className="label">Automação</span>
+            <span className={`pill ${safety.kill_switch_enabled ? "pill-attention" : "pill-safe"}`}>{safety.kill_switch_enabled ? "Pausada" : "Ativa"}</span>
+          </div>
+          <div className="status-cell">
+            <span className="label">Envios hoje</span>
+            <span className="status-value">{safety.automatic_submissions_today}<span className="unit">de {safety.daily_submission_limit} · restam {safety.remaining_submissions_today}</span></span>
+          </div>
+          <div className="status-cell">
+            <span className="label">Fila manual</span>
+            <span className="status-value">{pendingReviewCount}<span className="unit">pendente{pendingReviewCount === 1 ? "" : "s"}</span></span>
+          </div>
+        </div>
+
+        {currentVersion && <article className="card">
+          <span className="title">Perfil-base</span>
+          <form onSubmit={saveProfile}>
+            <input required value={editLabel} onChange={(event) => setEditLabel(event.target.value)} placeholder="Nome" />
+            <input required value={editProfession} onChange={(event) => setEditProfession(event.target.value)} placeholder="Profissão" />
+            <input value={editRoles} onChange={(event) => setEditRoles(event.target.value)} placeholder="Cargos-alvo" />
+            <input value={editLocations} onChange={(event) => setEditLocations(event.target.value)} placeholder="Localidades" />
+            <input value={editWorkModels} onChange={(event) => setEditWorkModels(event.target.value)} placeholder="Modelos de trabalho" />
+            <input value={editGaps} onChange={(event) => setEditGaps(event.target.value)} placeholder="Gaps confirmados" />
+            <div className="grid-2">
+              <input type="number" min="0" value={editSalaryMin} onChange={(event) => setEditSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" />
+              <input type="number" min="0" value={editSalaryMax} onChange={(event) => setEditSalaryMax(event.target.value)} placeholder="Salário máximo BRL" />
+            </div>
+            <button>Salvar nova versão</button>
+          </form>
+          <details>
+            <summary>Histórico de versões ({versions.length})</summary>
+            {versions.map((version) => <p key={version.id} className="hint" style={{ marginTop: "var(--space-xs)" }}><strong>v{version.number} · {version.label}</strong><br />{new Date(version.created_at).toLocaleString("pt-BR")} · {version.target_roles.join(", ") || "sem cargos"}</p>)}
+          </details>
+        </article>}
+
+        <div className="grid-2">
+          <article className="card">
+            <span className="title">Safety</span>
+            <button className={safety.kill_switch_enabled ? undefined : "danger"} onClick={toggleKillSwitch}>{safety.kill_switch_enabled ? "Retomar automação" : "Pausar automação"}</button>
+            <form onSubmit={saveDailyLimit}>
+              <label>Teto diário<input type="number" min="0" value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /></label>
+              <button className="secondary">Salvar teto</button>
+            </form>
+          </article>
+
+          <article className="card">
+            <span className="title">Fila manual</span>
+            {reviews.length ? <div className="review-list">{reviews.map((review) => <div className="review-item" key={review.id}>
+              <div>
+                <p>{review.reason}</p>
+                <span className={`pill ${review.status === "pendente" ? "pill-attention" : "pill-neutral"}`}>{review.status}</span>
+              </div>
+              {review.status === "pendente" && <div className="actions"><button className="secondary" onClick={() => decideReview(review, true)}>Aprovar</button><button className="danger" onClick={() => decideReview(review, false)}>Rejeitar</button></div>}
+            </div>)}</div> : <p className="hint">Fila vazia.</p>}
+          </article>
+        </div>
+
+        <article className="card">
+          <span className="title">Plataformas</span>
+          <div className="platform-grid">{platforms.map((platform) => <div className="platform" key={platform.id}>
+            <strong>{platform.platform}</strong>
+            <label><input type="checkbox" checked={platform.discovery_enabled} onChange={() => updatePlatform(platform, "discovery_enabled")} /> Discovery</label>
+            <label><input type="checkbox" checked={platform.submission_enabled} onChange={() => updatePlatform(platform, "submission_enabled")} /> Submission</label>
+            <span className={`pill ${platform.account_configured ? "pill-safe" : "pill-neutral"}`}>{platform.account_configured ? "conta configurada" : "sem conta"}</span>
+            {platform.automation_block_reason && <span className="hint">{platform.automation_block_reason}</span>}
+          </div>)}</div>
+        </article>
+
+        <article className="card">
+          <span className="title">Vaga manual (LinkedIn)</span>
+          <p className="hint">O Scout apenas avalia e gera material; nunca acessa ou automatiza o LinkedIn.</p>
+          <form onSubmit={evaluateManualJob}>
+            <input required value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} placeholder="Título da vaga" />
+            <textarea required value={jobText} onChange={(event) => setJobText(event.target.value)} placeholder="Cole a descrição completa da vaga" />
+            <button>Avaliar vaga</button>
+          </form>
+          {evaluation && <div className="salary-result">
+            <p>Score: {evaluation.score ?? "não calculado"} · {evaluation.decision}{evaluation.reason && ` · ${evaluation.reason}`}</p>
+            {evaluation.score !== null && <button className="secondary" onClick={generateMaterials}>Gerar currículo e respostas</button>}
+          </div>}
+          {materials && <div className="salary-result">
+            <a className="download" href={`${api}/profiles/${selectedId}/resumes/${materials.resume.id}/download`}>Baixar currículo DOCX</a>
+            {materials.answers.map((answer) => <p key={answer.question}><strong>{answer.question}</strong><br />{answer.answer}</p>)}
+          </div>}
+        </article>
+
+        <article className="card">
+          <span className="title">Auditoria</span>
+          <form className="audit-filters" onSubmit={filterAudit}>
+            <label>De<input type="date" value={auditFrom} onChange={(event) => setAuditFrom(event.target.value)} /></label>
+            <label>Até<input type="date" value={auditTo} onChange={(event) => setAuditTo(event.target.value)} /></label>
+            <label>Plataforma<select value={auditPlatform} onChange={(event) => setAuditPlatform(event.target.value)}><option value="">Todas</option>{platforms.map((platform) => <option key={platform.platform} value={platform.platform}>{platform.platform}</option>)}</select></label>
+            <button className="secondary">Filtrar auditoria</button>
+          </form>
+          {audit.length ? <div className="audit-list">{audit.slice(0, 50).map((event) => <div className="audit-row" key={event.id}>
+            <span>{event.event_type}{typeof event.payload.platform === "string" && ` · ${event.payload.platform}`}</span>
+            <span className="timestamp">{new Date(event.occurred_at).toLocaleString("pt-BR")}</span>
+          </div>)}</div> : <p className="hint">Nenhum evento para os filtros.</p>}
+        </article>
+      </> : <article className="card empty-state">
+        <span className="title">Comece por um perfil</span>
+        <p className="hint">Crie ou selecione um perfil na barra lateral.</p>
+      </article>}
+    </main>
+  </div>;
 }

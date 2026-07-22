@@ -138,3 +138,77 @@ def test_suggested_gaps_require_individual_decisions_and_matching_confirmation(c
     )
     assert confirmed.status_code == 200
     assert client.get(f"/profiles/{profile_id}").json()["status"] == "ativo"
+
+
+def test_onboarding_creation_does_not_require_name_or_profession(client) -> None:
+    created = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True})
+    assert created.status_code == 201
+
+
+def test_resume_upload_extracts_name_and_profession(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.extract_resume_proposal",
+        lambda _text: {
+            "full_name": "Bianca Luna",
+            "profession_headline": "Assistente JurÃ­dica",
+            "attributes": {},
+            "target_roles_suggested": ["Assistente JurÃ­dica"],
+            "locations_suggested": ["SÃ£o Paulo"],
+            "proposed_gaps": [],
+        },
+    )
+    monkeypatch.setattr("backend.app.core.onboarding.generate_profile_questions", lambda _proposal: [])
+
+    wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
+    uploaded = client.post(
+        f"/profiles/{wizard['profile_id']}/onboarding/{wizard['id']}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    ).json()
+    assert uploaded["extracted_proposal"]["full_name"] == "Bianca Luna"
+    assert uploaded["extracted_proposal"]["profession_headline"] == "Assistente JurÃ­dica"
+
+
+def test_career_suggestions_are_grounded_and_cached(client, monkeypatch) -> None:
+    call_count = {"suggest": 0}
+
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.extract_resume_proposal",
+        lambda _text: {
+            "full_name": "Pessoa",
+            "profession_headline": "Desenvolvedora",
+            "attributes": {"experiencia_confirmada": ["Python"]},
+            "target_roles_suggested": ["Desenvolvedora Python"],
+            "locations_suggested": ["Brasil"],
+            "proposed_gaps": [],
+        },
+    )
+    monkeypatch.setattr("backend.app.core.onboarding.generate_profile_questions", lambda _proposal: [])
+
+    def fake_suggest(_proposal: dict) -> list[dict]:
+        call_count["suggest"] += 1
+        return [{"role": "Desenvolvedora Python Pleno", "reason": "Experiencia confirmada em Python"}]
+
+    monkeypatch.setattr("backend.app.core.onboarding.suggest_career_paths", fake_suggest)
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.external_salary_research",
+        lambda _role, _location: {"origin": "insuficiente", "evidence": [], "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True},
+    )
+
+    wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
+    profile_id, onboarding_id = wizard["profile_id"], wizard["id"]
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+
+    first = client.post(f"/profiles/{profile_id}/onboarding/{onboarding_id}/career-suggestions").json()
+    suggestions = first["extracted_proposal"]["career_suggestions"]
+    assert len(suggestions) == 1
+    assert suggestions[0]["role"] == "Desenvolvedora Python Pleno"
+    assert "reason" in suggestions[0]
+    assert suggestions[0]["salary_research"]["manual_salary_required"] is True
+    assert call_count["suggest"] == 1
+
+    second = client.post(f"/profiles/{profile_id}/onboarding/{onboarding_id}/career-suggestions").json()
+    assert second["extracted_proposal"]["career_suggestions"] == suggestions
+    assert call_count["suggest"] == 1

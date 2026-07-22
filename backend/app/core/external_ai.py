@@ -39,14 +39,30 @@ def _deepseek_json(system: str, user: str) -> dict:
 
 def extract_resume_proposal(text: str) -> dict:
     return _deepseek_json(
-        "Extraia somente fatos literalmente presentes no currÃ­culo. NÃ£o infira anos, competÃªncias, registros ou experiÃªncias. Retorne JSON com attributes, target_roles_suggested, locations_suggested, proposed_gaps vazio e missing_fields.",
+        "Extraia somente fatos literalmente presentes no currÃ­culo. NÃ£o infira anos, competÃªncias, registros ou "
+        "experiÃªncias. Retorne JSON com full_name (nome completo tal como escrito no currÃ­culo, ou null se nÃ£o "
+        "houver), profession_headline (o tÃ­tulo/profissÃ£o como a pessoa se descreve no currÃ­culo, ou null), "
+        "attributes, target_roles_suggested, locations_suggested, proposed_gaps vazio e missing_fields.",
         text,
     )
 
 
+def suggest_career_paths(proposal: dict) -> list[dict]:
+    parsed = _deepseek_json(
+        "Com base exclusivamente nos fatos jÃ¡ extraÃ­dos do currÃ­culo (nunca invente competÃªncia, senioridade ou "
+        "experiÃªncia que nÃ£o esteja presente), proponha de 3 a 5 cargos/profissÃµes plausÃ­veis para essa pessoa se "
+        "candidatar. Cada sugestÃ£o deve citar um fato especÃ­fico do currÃ­culo que a justifica. Nunca proponha um "
+        "cargo que exigiria a pessoa parecer ter algo que ela nÃ£o tem. Retorne um objeto JSON no formato "
+        '{"career_suggestions": [{"role": str, "reason": str}]}.',
+        json.dumps(proposal, ensure_ascii=False),
+    )
+    suggestions = parsed.get("career_suggestions", [])
+    return suggestions if isinstance(suggestions, list) else []
+
+
 def generate_profile_questions(proposal: dict) -> list[dict]:
     parsed = _deepseek_json(
-        "Gere perguntas objetivas em portuguÃªs para confirmar cargos, localidades, modelo de trabalho, faixa salarial e gaps. Retorne {questions:[{id,prompt,required}]} e nunca declare um gap como fato.",
+        "Gere perguntas objetivas em portuguÃªs para confirmar cargos, localidades, modelo de trabalho, faixa salarial e gaps. Retorne um objeto JSON no formato {questions:[{id,prompt,required}]} e nunca declare um gap como fato.",
         json.dumps(proposal, ensure_ascii=False),
     )
     questions = parsed.get("questions", [])
@@ -94,7 +110,7 @@ def external_salary_research(target_role: str, location: str | None) -> dict:
     if len(domains) < 2:
         return {"origin": "insuficiente", "evidence": evidence, "manual_salary_required": True, "suggested_min_brl": None, "suggested_max_brl": None}
     synthesis = _deepseek_json(
-        "Use exclusivamente as evidÃªncias fornecidas. Retorne suggested_min_brl e suggested_max_brl mensais em BRL, e citations como URLs exatas. NÃ£o use conhecimento prÃ³prio.",
+        "Use exclusivamente as evidÃªncias fornecidas. Retorne um objeto JSON com suggested_min_brl e suggested_max_brl mensais em BRL, e citations como URLs exatas. NÃ£o use conhecimento prÃ³prio.",
         json.dumps({"target_role": target_role, "location": location, "evidence": evidence}, ensure_ascii=False),
     )
     allowed_urls = {item["url"] for item in evidence}

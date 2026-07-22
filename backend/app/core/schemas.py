@@ -148,8 +148,6 @@ class ChallengeOutcome(BaseModel):
 
 
 class OnboardingSessionCreate(BaseModel):
-    label: str = Field(min_length=1, max_length=120)
-    profession: str = Field(min_length=1, max_length=120)
     external_processing_notice_shown: bool
 
 

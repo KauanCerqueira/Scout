@@ -1,0 +1,13 @@
+alembic<2,>=1.14
+fastapi<1,>=0.115
+httpx<1,>=0.28
+pypdf<6,>=5.1
+python-docx<2,>=1.1
+python-multipart<1,>=0.0.20
+sqlmodel<1,>=0.0.22
+tzdata>=2025.2
+uvicorn[standard]<1,>=0.34
+
+[dev]
+httpx<1,>=0.28
+pytest<9,>=8.3

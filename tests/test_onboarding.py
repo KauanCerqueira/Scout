@@ -1,0 +1,138 @@
+from io import BytesIO
+
+from docx import Document
+
+
+def _docx_bytes() -> bytes:
+    document = Document()
+    document.add_paragraph("Pessoa candidata com experiÃªncia confirmada em desenvolvimento.")
+    content = BytesIO()
+    document.save(content)
+    return content.getvalue()
+
+
+def test_onboarding_requires_notice_and_confirmation_before_activation(client) -> None:
+    without_notice = client.post(
+        "/profiles/onboarding",
+        json={"label": "Kauan", "profession": "Desenvolvimento", "external_processing_notice_shown": False},
+    )
+    assert without_notice.status_code == 201
+    blocked = client.post(
+        f"/profiles/{without_notice.json()['profile_id']}/onboarding/{without_notice.json()['id']}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert blocked.status_code == 409
+
+    created = client.post(
+        "/profiles/onboarding",
+        json={"label": "Bianca", "profession": "JurÃ­dico", "external_processing_notice_shown": True},
+    ).json()
+    profile_id, onboarding_id = created["profile_id"], created["id"]
+    uploaded = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert uploaded.status_code == 200
+    assert uploaded.json()["stage"] == "perguntas"
+
+    pending = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/confirm",
+        json={"label": "Bianca", "profession": "JurÃ­dico", "target_roles": ["Assistente JurÃ­dica"], "locations": ["SÃ£o Paulo"], "work_models": ["hÃ­brido"], "salary_min_brl": 3000, "salary_max_brl": 5000, "application_mode": "manual"},
+    )
+    assert pending.status_code == 409
+
+    answered = client.put(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/answers",
+        json={"answers": {"target_roles": ["Assistente JurÃ­dica"]}, "confirmed_gap_ids": [], "rejected_gap_ids": []},
+    )
+    assert answered.status_code == 200
+    researched = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/salary-research",
+        json={"target_role": "Assistente JurÃ­dica"},
+    )
+    assert researched.json()["salary_research"]["manual_salary_required"] is True
+    confirmed = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/confirm",
+        json={"label": "Bianca", "profession": "JurÃ­dico", "target_roles": ["Assistente JurÃ­dica"], "locations": ["SÃ£o Paulo"], "work_models": ["hÃ­brido"], "salary_min_brl": 3000, "salary_max_brl": 5000, "application_mode": "manual"},
+    )
+    assert confirmed.status_code == 200
+    assert client.get(f"/profiles/{profile_id}").json()["status"] == "ativo"
+
+
+def test_onboarding_session_is_isolated_by_profile(client) -> None:
+    first = client.post("/profiles/onboarding", json={"label": "A", "profession": "Dev", "external_processing_notice_shown": True}).json()
+    second = client.post("/profiles/onboarding", json={"label": "B", "profession": "Legal", "external_processing_notice_shown": True}).json()
+    response = client.get(f"/profiles/{second['profile_id']}/onboarding/{first['id']}")
+    assert response.status_code == 404
+
+
+def test_suggested_gaps_require_individual_decisions_and_matching_confirmation(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.extract_resume_proposal",
+        lambda _text: {
+            "attributes": {"experiencia_confirmada": ["Python"]},
+            "target_roles_suggested": ["Desenvolvedor Python"],
+            "locations_suggested": ["Brasil"],
+            "proposed_gaps": [
+                {"id": "gap-k8s", "label": "Kubernetes"},
+                {"id": "gap-aws", "label": "AWS"},
+            ],
+        },
+    )
+    monkeypatch.setattr("backend.app.core.onboarding.generate_profile_questions", lambda _proposal: [])
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.external_salary_research",
+        lambda _role, _location: {
+            "origin": "insuficiente",
+            "evidence": [],
+            "suggested_min_brl": None,
+            "suggested_max_brl": None,
+            "manual_salary_required": True,
+        },
+    )
+
+    wizard = client.post(
+        "/profiles/onboarding",
+        json={"label": "Pessoa", "profession": "Desenvolvimento", "external_processing_notice_shown": True},
+    ).json()
+    profile_id, onboarding_id = wizard["profile_id"], wizard["id"]
+    uploaded = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    ).json()
+    assert len(uploaded["extracted_proposal"]["proposed_gaps"]) == 2
+
+    client.put(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/answers",
+        json={"answers": {}, "confirmed_gap_ids": ["gap-k8s"], "rejected_gap_ids": []},
+    )
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/salary-research",
+        json={"target_role": "Desenvolvedor Python", "location": "Brasil"},
+    )
+    incomplete = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/confirm",
+        json={"label": "Pessoa", "profession": "Desenvolvimento", "target_roles": ["Desenvolvedor Python"], "locations": ["Brasil"], "work_models": ["remoto"], "salary_min_brl": 5000, "salary_max_brl": 8000, "application_mode": "manual", "confirmed_gap_ids": ["gap-k8s"], "attributes": uploaded["extracted_proposal"]["attributes"]},
+    )
+    assert incomplete.status_code == 409
+
+    client.put(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/answers",
+        json={"answers": {}, "confirmed_gap_ids": ["gap-k8s"], "rejected_gap_ids": ["gap-aws"]},
+    )
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/salary-research",
+        json={"target_role": "Desenvolvedor Python", "location": "Brasil"},
+    )
+    divergent = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/confirm",
+        json={"label": "Pessoa", "profession": "Desenvolvimento", "target_roles": ["Desenvolvedor Python"], "locations": ["Brasil"], "work_models": ["remoto"], "salary_min_brl": 5000, "salary_max_brl": 8000, "application_mode": "manual", "confirmed_gap_ids": [], "attributes": uploaded["extracted_proposal"]["attributes"]},
+    )
+    assert divergent.status_code == 409
+
+    confirmed = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/confirm",
+        json={"label": "Pessoa", "profession": "Desenvolvimento", "target_roles": ["Desenvolvedor Python"], "locations": ["Brasil"], "work_models": ["remoto"], "salary_min_brl": 5000, "salary_max_brl": 8000, "application_mode": "manual", "confirmed_gap_ids": ["gap-k8s"], "attributes": uploaded["extracted_proposal"]["attributes"]},
+    )
+    assert confirmed.status_code == 200
+    assert client.get(f"/profiles/{profile_id}").json()["status"] == "ativo"

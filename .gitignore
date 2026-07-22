@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.scout-storage/
+scout.db
+scout.db-shm
+scout.db-wal
+panel/.next/
+panel/node_modules/
+.env

@@ -40,5 +40,5 @@ def score_job(profile_status: ProfileStatus, version: ProfileVersion, mode: Appl
     if job.work_model and version.work_models and _normal(job.work_model) not in {_normal(item) for item in version.work_models}:
         penalty += 15
     score = max(0, min(100, base - penalty))
-    decision = "automatico" if mode is ApplicationMode.AUTOMATIC and score >= threshold else "revisao_manual"
+    decision = "automatico" if mode == ApplicationMode.AUTOMATIC and score >= threshold else "revisao_manual"
     return FitResult(score, decision, None, {"matched_terms": matched, "considered_terms": relevant, "penalty": penalty})

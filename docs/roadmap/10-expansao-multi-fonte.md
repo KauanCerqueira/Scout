@@ -1,6 +1,6 @@
 # Roadmap — Fase 10: Validação multi-fonte
 
-Status: **Não iniciado**
+Status: **Em validação externa**
 
 Contexto de domínio relevante: [docs/context/discovery/context.md](../context/discovery/context.md),
 [docs/context/submission/context.md](../context/submission/context.md)
@@ -13,8 +13,10 @@ parte do MVP e podem ser habilitados individualmente por perfil e plataforma.
 
 ## Tarefas
 
-- [ ] Verificar contrato comum, deduplicação, retry, safety e fixtures de cada
+- [x] Verificar contrato comum, deduplicação, retry, safety e fixtures de cada
       conector: Gupy, Kenoby, InHire, Indeed, Catho e Vagas.com.
+      Validado localmente com fixtures contratuais sintéticas; os HTMLs reais
+      autorizados continuam pendentes na Fase 4.
 - [ ] Executar validação manual controlada por fonte que tenha uma conta de
       perfil configurada, sem bloquear as demais fontes.
 - [ ] Para cada fonte e perfil: confirmar a conta; se não existir, marcar a

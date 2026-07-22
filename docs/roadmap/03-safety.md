@@ -28,8 +28,9 @@ camada checada antes, no contexto do perfil correto.
       compartilhado entre perfis (não duplicado por perfil) — ver
       [docs/context/safety/context.md](../context/safety/context.md).
 - [x] Implementar contagem diária de desafios MFA/CAPTCHA por perfil e
-      plataforma: mostrar navegador no primeiro desafio e desabilitar a
-      automação no segundo.
+      plataforma: registrar o primeiro desafio e desabilitar a automação no
+      segundo. A abertura/retomada da mesma sessão visível pertence ao Loop 5
+      e continua pendente.
 - [x] Testes: kill switch de um perfil não afeta outro perfil; teto diário
       de um perfil estourar não afeta o teto de outro; teto diário estoura
       corretamente e direciona o excedente para revisão manual com o motivo

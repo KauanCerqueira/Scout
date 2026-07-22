@@ -18,18 +18,16 @@ nunca fala direto com o banco.
       selecionado.
 - [x] Tela de fila de revisão manual: listar e aprovar/rejeitar, escopada ao
       perfil ativo. Detalhes expandidos seguem como melhoria visual.
-- [ ] Tela de log de auditoria: listar candidaturas enviadas, filtrar por
+- [x] Tela de log de auditoria: listar candidaturas enviadas, filtrar por
       data/plataforma.
 - [x] Controle de kill switch: toggle visível, com confirmação antes de
       pausar/retomar.
 - [x] Tela de configuração: teto diário, plataformas habilitadas.
-- [ ] Tela de perfil: editar perfil-base e critérios de busca, ver histórico
+- [x] Tela de perfil: editar perfil-base e critérios de busca, ver histórico
       de versões.
-- [ ] Finalizar o wizard de onboarding: upload DOCX/PDF e ativação existem;
-      ainda falta revisão visual completa de propostas, gaps e fontes da
-      faixa salarial antes da confirmação. Fluxo previsto:
-      perguntas, pesquisa salarial com fontes, edição da faixa e retomada de
-      rascunho.
+- [x] Finalizar o wizard de onboarding: upload DOCX/PDF, propostas, perguntas,
+      decisão de gaps, fontes, edição da faixa, ativação e retomada do rascunho
+      mais recente do perfil.
 - [ ] Exibir navegador visível ou ação de retomada quando houver MFA/CAPTCHA
       que exija intervenção humana.
 - [x] Tela de "colar vaga do LinkedIn": campo de texto, aciona scoring via

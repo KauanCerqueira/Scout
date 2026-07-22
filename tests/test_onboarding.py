@@ -64,6 +64,8 @@ def test_onboarding_session_is_isolated_by_profile(client) -> None:
     second = client.post("/profiles/onboarding", json={"label": "B", "profession": "Legal", "external_processing_notice_shown": True}).json()
     response = client.get(f"/profiles/{second['profile_id']}/onboarding/{first['id']}")
     assert response.status_code == 404
+    assert [item["id"] for item in client.get(f"/profiles/{first['profile_id']}/onboarding").json()] == [first["id"]]
+    assert [item["id"] for item in client.get(f"/profiles/{second['profile_id']}/onboarding").json()] == [second["id"]]
 
 
 def test_suggested_gaps_require_individual_decisions_and_matching_confirmation(client, monkeypatch) -> None:

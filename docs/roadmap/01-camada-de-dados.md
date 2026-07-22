@@ -1,6 +1,6 @@
 # Roadmap — Fase 1: Camada de dados
 
-Status: **Em andamento**
+Status: **Concluído**
 
 Contexto de domínio relevante: [docs/context/profile/context.md](../context/profile/context.md),
 [docs/context/architecture/context.md](../context/architecture/context.md)
@@ -25,17 +25,14 @@ perfil funcionando, antes de qualquer worker depender disso.
       configuração SQLite de integridade/contenção).
 - [x] Implementar versionamento de `Perfil` (nova edição cria nova versão, não
       sobrescreve — histórico de mudanças preservado, por perfil).
-- [ ] Validar o wizard com os currículos de Kauan (dev) e Bianca Luna
-      (jurídico), dados extraídos em
-      [docs/context/profile/perfil-kauan.md](../context/profile/perfil-kauan.md)
-      e
-      [docs/context/profile/perfil-bianca.md](../context/profile/perfil-bianca.md).
-      Falta coletar, para os dois, faixa salarial, modelo de trabalho e
-      gaps conhecidos antes da confirmação do perfil.
 - [x] Testes: criação, leitura, versionamento de perfil, constraints básicas,
       e isolamento entre perfis (dados de um perfil não vazam para outro).
+- [x] Migrações 0001–0007 validadas em banco vazio, em cada revisão anterior
+      e com candidatura legada preservada durante o backfill.
 
 ## Bloqueios e decisões pendentes
 
 - Decisão resolvida: SQLModel + Alembic, registrada no
   [ADR 0006](../adr/0006-sqlmodel-alembic-camada-de-dados.md).
+- A validação dos currículos reais de Kauan e Bianca pertence ao Loop 2 e
+  permanece como pré-requisito externo do onboarding, não da camada de dados.

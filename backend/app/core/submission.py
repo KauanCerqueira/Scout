@@ -102,6 +102,8 @@ def prepare_application(session: Session, profile_id: str, data: ApplicationCrea
 def _manual(session: Session, app: Application, reason: ManualReviewReason, code: str) -> None:
     app.status = ApplicationStatus.MANUAL_REVIEW
     app.last_error_code = code
+    app.lease_token = None
+    app.lease_expires_at = None
     app.updated_at = datetime.now(UTC)
     existing = session.exec(select(ManualReviewItem).where(ManualReviewItem.profile_id == app.profile_id, ManualReviewItem.idempotency_key == f"submission:{app.id}:{code}")).first()
     if existing is None:
@@ -116,7 +118,7 @@ def _claim_submission(session: Session, application_id: str, credentials: Creden
     if app is None:
         session.rollback()
         raise HTTPException(status_code=404, detail="Candidatura nÃ£o encontrada")
-    if app.status in {ApplicationStatus.SUBMITTED, ApplicationStatus.UNKNOWN, ApplicationStatus.MANUAL_REVIEW, ApplicationStatus.CANCELLED}:
+    if app.status in {ApplicationStatus.SUBMITTED, ApplicationStatus.UNKNOWN, ApplicationStatus.MANUAL_REVIEW, ApplicationStatus.FAILED, ApplicationStatus.CANCELLED}:
         session.commit()
         return SubmissionClaim(app, False)
     if app.status in {ApplicationStatus.SUBMITTING, ApplicationStatus.WAITING_HUMAN}:
@@ -190,23 +192,39 @@ def mark_submitting(session: Session, application_id: str, lease_token: str, cre
     config = session.exec(select(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == app.profile_id, ProfilePlatformConfig.platform == app.platform)).first()
     source = session.get(SourceHealth, app.platform)
     lease_expired = _utc(app.lease_expires_at) is None or _utc(app.lease_expires_at) < now
-    preflight_ok = (
-        not lease_expired
-        and profile is not None and profile.status == ProfileStatus.ACTIVE
-        and settings is not None and settings.application_mode == ApplicationMode.AUTOMATIC and not settings.kill_switch_enabled
-        and config is not None and config.submission_enabled and config.account_configured
-        and (source is None or source.active)
-        and credentials.available(app.profile_id, app.platform)
-    )
-    if not preflight_ok:
-        if lease_expired:
-            app.status = ApplicationStatus.READY
-            app.submission_date_local = None
-            app.lease_token = None
-            app.lease_expires_at = None
-            app.last_error_code = "lease_expirado_pre_envio"
-        else:
-            _manual(session, app, ManualReviewReason.KILL_SWITCH_ACTIVE if settings and settings.kill_switch_enabled else ManualReviewReason.PLATFORM_DISABLED, "checagem_pre_envio_falhou")
+    failure: tuple[ManualReviewReason, str] | None = None
+    if profile is None or profile.status != ProfileStatus.ACTIVE:
+        failure = (ManualReviewReason.SUBMISSION_FAILED, "perfil_rascunho")
+    elif settings is None or settings.application_mode != ApplicationMode.AUTOMATIC:
+        failure = (ManualReviewReason.PROFILE_MANUAL, "perfil_manual")
+    elif settings.kill_switch_enabled:
+        failure = (ManualReviewReason.KILL_SWITCH_ACTIVE, "kill_switch_ativo")
+    elif source is not None and not source.active:
+        failure = (ManualReviewReason.SOURCE_INACTIVE, "fonte_inativa")
+    elif config is None or not config.submission_enabled:
+        failure = (ManualReviewReason.PLATFORM_DISABLED, "plataforma_desabilitada")
+    elif not config.account_configured or not credentials.available(app.profile_id, app.platform):
+        failure = (ManualReviewReason.ACCOUNT_NOT_CONFIGURED, "conta_nao_configurada")
+    else:
+        local_date = now.astimezone(SAO_PAULO).date()
+        reserved = session.exec(
+            select(Application).where(
+                Application.profile_id == app.profile_id,
+                Application.submission_date_local == local_date,
+                Application.status.in_(RESERVED_STATUSES),
+            )
+        ).all()
+        if len(reserved) > settings.daily_submission_limit:
+            failure = (ManualReviewReason.DAILY_LIMIT_REACHED, "teto_diario_atingido")
+
+    if lease_expired:
+        app.status = ApplicationStatus.READY
+        app.submission_date_local = None
+        app.lease_token = None
+        app.lease_expires_at = None
+        app.last_error_code = "lease_expirado_pre_envio"
+    elif failure is not None:
+        _manual(session, app, *failure)
     else:
         app.status = ApplicationStatus.SUBMITTING
         app.updated_at = now

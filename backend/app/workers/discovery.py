@@ -116,7 +116,9 @@ def record_failure(session: Session, platform: str, error: str) -> SourceHealth:
     return health
 
 
-def run_discovery_from_html(session: Session, profile_id: str, platform: str, html: str, base_url: str) -> list[str]:
+def _ensure_discovery_allowed(session: Session, profile_id: str, platform: str):
+    if platform not in PLATFORMS:
+        raise ValueError("Plataforma desconhecida")
     profile = get_profile_or_404(session, profile_id)
     if profile.status != ProfileStatus.ACTIVE:
         raise HTTPException(status_code=409, detail="Discovery exige perfil ativo")
@@ -129,6 +131,11 @@ def run_discovery_from_html(session: Session, profile_id: str, platform: str, ht
     health = _health(session, platform)
     if not health.active:
         raise HTTPException(status_code=409, detail="Fonte globalmente desabilitada")
+    return version, health
+
+
+def run_discovery_from_html(session: Session, profile_id: str, platform: str, html: str, base_url: str) -> list[str]:
+    _, health = _ensure_discovery_allowed(session, profile_id, platform)
     try:
         discovered = parse_jobs(platform, html, base_url)
     except ValueError as exc:
@@ -147,13 +154,12 @@ def run_discovery_from_html(session: Session, profile_id: str, platform: str, ht
 
 
 def run_public_discovery(session: Session, profile_id: str, platform: str) -> list[str]:
-    profile = get_profile_or_404(session, profile_id)
-    version = get_current_version_or_404(session, profile)
+    version, _ = _ensure_discovery_allowed(session, profile_id, platform)
     query = version.target_roles[0] if version.target_roles else version.profession
     location = version.locations[0] if version.locations else "Brasil"
     try:
         jobs = fetch_public_jobs(platform, query, location)
-    except ValueError as exc:
+    except Exception as exc:
         record_failure(session, platform, str(exc))
         raise
     # Normalize the browser result into the same tested parser contract.

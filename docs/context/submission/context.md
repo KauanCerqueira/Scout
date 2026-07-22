@@ -51,5 +51,9 @@ Nenhuma automação de submission para LinkedIn — ver
   [ADR 0007](../../adr/0007-submission-idempotente.md).
 - A disputa pelo último slot foi validada com duas conexões SQLite reais: uma
   única reserva e tentativa são persistidas. Se dois workers observarem a
-  mesma reserva antes do pré-clique, somente um pode mudar para `em_envio`; o
-  conflito do outro ocorre antes de qualquer chamada externa.
+  mesma reserva antes do pré-clique, somente o adquirente pode mudar para
+  `em_envio`; o outro encerra como no-op antes de qualquer chamada externa.
+- A finalização exige estado `em_envio`, token correspondente e lease válido.
+  Estados terminais invalidam o lease; `falha_ambigua` não pode voltar para
+  envio automático. A retomada humana do primeiro desafio ainda depende de
+  uma operação específica integrada à mesma sessão visível do navegador.

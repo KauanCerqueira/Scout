@@ -69,6 +69,6 @@ perfil e a candidatura vai para `FilaRevisaoManual` com motivo
 
 ## Regras confirmadas
 
-- Formato da chave no keyring: `scout_<perfil_slug>_<plataforma>`.
+- Formato da chave no keyring: `scout:<perfil_id>:<plataforma>`.
 - A desativação por falha de parsing é compartilhada entre perfis, pois é uma
   falha da fonte. A desativação por desafio repetido é por perfil e plataforma.

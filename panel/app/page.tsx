@@ -4,10 +4,11 @@ import { FormEvent, useEffect, useState } from "react";
 
 const api = process.env.NEXT_PUBLIC_SCOUT_API_URL ?? "http://127.0.0.1:8000";
 
-type Profile = { id: string; label: string; profession: string; status: string };
+type Profile = { id: string; label: string; profession: string; status: string; current_version_id: string | null; version_number: number };
+type ProfileVersion = { id: string; profile_id: string; number: number; label: string; profession: string; target_roles: string[]; locations: string[]; work_models: string[]; known_gaps: string[]; salary_min_brl: number | null; salary_max_brl: number | null; attributes: Record<string, unknown>; confirmed_at: string | null; created_at: string };
 type Safety = { kill_switch_enabled: boolean; daily_submission_limit: number; automatic_submissions_today: number; remaining_submissions_today: number };
 type Review = { id: string; reason: string; status: string; created_at: string };
-type Audit = { id: string; event_type: string; occurred_at: string };
+type Audit = { id: string; event_type: string; occurred_at: string; payload: Record<string, unknown> };
 type Platform = { id: string; platform: string; discovery_enabled: boolean; submission_enabled: boolean; account_configured: boolean; automation_block_reason: string | null };
 type ProposedGap = { id: string; label: string; reason?: string };
 type Evidence = { source?: string; title?: string; url?: string; min_brl?: number; max_brl?: number; origin?: string };
@@ -42,7 +43,20 @@ export default function Home() {
   const [dailyLimit, setDailyLimit] = useState("10");
   const [reviews, setReviews] = useState<Review[]>([]);
   const [audit, setAudit] = useState<Audit[]>([]);
+  const [auditFrom, setAuditFrom] = useState("");
+  const [auditTo, setAuditTo] = useState("");
+  const [auditPlatform, setAuditPlatform] = useState("");
   const [platforms, setPlatforms] = useState<Platform[]>([]);
+  const [versions, setVersions] = useState<ProfileVersion[]>([]);
+  const [currentVersion, setCurrentVersion] = useState<ProfileVersion | null>(null);
+  const [editLabel, setEditLabel] = useState("");
+  const [editProfession, setEditProfession] = useState("");
+  const [editRoles, setEditRoles] = useState("");
+  const [editLocations, setEditLocations] = useState("");
+  const [editWorkModels, setEditWorkModels] = useState("");
+  const [editGaps, setEditGaps] = useState("");
+  const [editSalaryMin, setEditSalaryMin] = useState("");
+  const [editSalaryMax, setEditSalaryMax] = useState("");
   const [label, setLabel] = useState("");
   const [profession, setProfession] = useState("");
   const [wizard, setWizard] = useState<Wizard | null>(null);
@@ -74,13 +88,54 @@ export default function Home() {
 
   async function loadProfileData(profileId: string) {
     if (!profileId) return;
-    const [nextSafety, nextReviews, nextAudit, nextPlatforms] = await Promise.all([
+    const [nextSafety, nextReviews, nextAudit, nextPlatforms, nextVersions, nextWizards] = await Promise.all([
       request<Safety>(`/profiles/${profileId}/safety`),
       request<Review[]>(`/profiles/${profileId}/manual-review`),
       request<Audit[]>(`/profiles/${profileId}/audit-logs`),
       request<Platform[]>(`/profiles/${profileId}/platforms`),
+      request<ProfileVersion[]>(`/profiles/${profileId}/versions`),
+      request<Wizard[]>(`/profiles/${profileId}/onboarding`),
     ]);
-    setSafety(nextSafety); setDailyLimit(String(nextSafety.daily_submission_limit)); setReviews(nextReviews); setAudit(nextAudit); setPlatforms(nextPlatforms);
+    const profile = profiles.find((item) => item.id === profileId);
+    const activeVersion = nextVersions.find((version) => version.id === profile?.current_version_id) ?? nextVersions[0] ?? null;
+    setSafety(nextSafety); setDailyLimit(String(nextSafety.daily_submission_limit)); setReviews(nextReviews); setAudit(nextAudit); setPlatforms(nextPlatforms); setVersions(nextVersions); setCurrentVersion(activeVersion);
+    if (activeVersion) {
+      setEditLabel(activeVersion.label); setEditProfession(activeVersion.profession); setEditRoles(activeVersion.target_roles.join(", ")); setEditLocations(activeVersion.locations.join(", ")); setEditWorkModels(activeVersion.work_models.join(", ")); setEditGaps(activeVersion.known_gaps.join(", ")); setEditSalaryMin(activeVersion.salary_min_brl === null ? "" : String(activeVersion.salary_min_brl)); setEditSalaryMax(activeVersion.salary_max_brl === null ? "" : String(activeVersion.salary_max_brl));
+    }
+    const resumable = profile?.status === "rascunho" ? nextWizards.find((item) => item.stage !== "confirmado") ?? null : null;
+    setWizard(resumable);
+    if (resumable) {
+      if (activeVersion) { setLabel(activeVersion.label); setProfession(activeVersion.profession); }
+      setRoles((stringList(resumable.answers.target_roles).length ? stringList(resumable.answers.target_roles) : stringList(resumable.extracted_proposal.target_roles_suggested)).join(", "));
+      setLocations((stringList(resumable.answers.locations).length ? stringList(resumable.answers.locations) : stringList(resumable.extracted_proposal.locations_suggested)).join(", ") || "Brasil");
+      setWorkModels(stringList(resumable.answers.work_models).join(", ") || "remoto, híbrido, presencial");
+      setKnownGaps(stringList(resumable.answers.known_gaps).join(", "));
+      setGapDecisions(Object.fromEntries([
+        ...stringList(resumable.answers.confirmed_gap_ids).map((id) => [id, "confirmado"] as const),
+        ...stringList(resumable.answers.rejected_gap_ids).map((id) => [id, "rejeitado"] as const),
+      ]));
+      if (typeof resumable.salary_research.suggested_min_brl === "number") setSalaryMin(String(resumable.salary_research.suggested_min_brl));
+      if (typeof resumable.salary_research.suggested_max_brl === "number") setSalaryMax(String(resumable.salary_research.suggested_max_brl));
+    }
+  }
+
+  async function filterAudit(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedId) return;
+    const params = new URLSearchParams();
+    if (auditFrom) params.set("date_from", new Date(`${auditFrom}T00:00:00`).toISOString());
+    if (auditTo) params.set("date_to", new Date(`${auditTo}T23:59:59.999`).toISOString());
+    if (auditPlatform) params.set("platform", auditPlatform);
+    setAudit(await request<Audit[]>(`/profiles/${selectedId}/audit-logs?${params.toString()}`));
+  }
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedId || !currentVersion) return;
+    try {
+      await request<Profile>(`/profiles/${selectedId}`, { method: "PUT", body: JSON.stringify({ label: editLabel, profession: editProfession, target_roles: split(editRoles), locations: split(editLocations), work_models: split(editWorkModels), known_gaps: split(editGaps), salary_min_brl: editSalaryMin === "" ? null : Number(editSalaryMin), salary_max_brl: editSalaryMax === "" ? null : Number(editSalaryMax), attributes: currentVersion.attributes }) });
+      await loadProfiles(selectedId); await loadProfileData(selectedId); setMessage("Nova versão do perfil salva; o histórico anterior foi preservado.");
+    } catch (error) { setMessage((error as Error).message); }
   }
 
   useEffect(() => { loadProfiles().catch((error) => setMessage(error.message)); }, []);
@@ -204,11 +259,12 @@ export default function Home() {
         </div>}
       </aside>
       <section className="content">{selectedId && safety ? <>
+        {currentVersion && <article className="card"><h2>Perfil-base</h2><form onSubmit={saveProfile}><input required value={editLabel} onChange={(event) => setEditLabel(event.target.value)} placeholder="Nome" /><input required value={editProfession} onChange={(event) => setEditProfession(event.target.value)} placeholder="Profissão" /><input value={editRoles} onChange={(event) => setEditRoles(event.target.value)} placeholder="Cargos-alvo" /><input value={editLocations} onChange={(event) => setEditLocations(event.target.value)} placeholder="Localidades" /><input value={editWorkModels} onChange={(event) => setEditWorkModels(event.target.value)} placeholder="Modelos de trabalho" /><input value={editGaps} onChange={(event) => setEditGaps(event.target.value)} placeholder="Gaps confirmados" /><div className="grid"><input type="number" min="0" value={editSalaryMin} onChange={(event) => setEditSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" /><input type="number" min="0" value={editSalaryMax} onChange={(event) => setEditSalaryMax(event.target.value)} placeholder="Salário máximo BRL" /></div><button>Salvar nova versão</button></form><details><summary>Histórico de versões ({versions.length})</summary>{versions.map((version) => <p key={version.id}><strong>v{version.number} · {version.label}</strong><br /><span>{new Date(version.created_at).toLocaleString("pt-BR")} · {version.target_roles.join(", ") || "sem cargos"}</span></p>)}</details></article>}
         <div className="grid"><article className="card"><h2>Safety</h2><p><strong>{safety.automatic_submissions_today}</strong> envios automáticos hoje; restam {safety.remaining_submissions_today}.</p><button className={safety.kill_switch_enabled ? "danger" : ""} onClick={toggleKillSwitch}>{safety.kill_switch_enabled ? "Retomar automação" : "Pausar automação"}</button><form onSubmit={saveDailyLimit}><label>Teto diário</label><input type="number" min="0" value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /><button>Salvar teto</button></form></article>
           <article className="card"><h2>Fila manual</h2>{reviews.length ? reviews.map((review) => <div className="review" key={review.id}><p>{review.reason} · {review.status}</p>{review.status === "pendente" && <div className="actions"><button onClick={() => decideReview(review, true)}>Aprovar</button><button className="danger" onClick={() => decideReview(review, false)}>Rejeitar</button></div>}</div>) : <p>Fila vazia.</p>}</article></div>
         <article className="card"><h2>Plataformas</h2><div className="platform-grid">{platforms.map((platform) => <div className="platform" key={platform.id}><strong>{platform.platform}</strong><label><input type="checkbox" checked={platform.discovery_enabled} onChange={() => updatePlatform(platform, "discovery_enabled")} /> Discovery</label><p>Conta: {platform.account_configured ? "configurada no keyring" : "não configurada"}</p><label><input type="checkbox" checked={platform.submission_enabled} onChange={() => updatePlatform(platform, "submission_enabled")} /> Submission</label>{platform.automation_block_reason && <small>{platform.automation_block_reason}</small>}</div>)}</div></article>
         <article className="card"><h2>Vaga manual (LinkedIn)</h2><p>O Scout apenas avalia e gera material; nunca acessa ou automatiza o LinkedIn.</p><form onSubmit={evaluateManualJob}><input required value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} placeholder="Título da vaga" /><textarea required value={jobText} onChange={(event) => setJobText(event.target.value)} placeholder="Cole a descrição completa da vaga" /><button>Avaliar vaga</button></form>{evaluation && <div className="result"><p>Score: {evaluation.score ?? "não calculado"} · {evaluation.decision} {evaluation.reason && `· ${evaluation.reason}`}</p>{evaluation.score !== null && <button onClick={generateMaterials}>Gerar currículo e respostas</button>}</div>}{materials && <div><a className="download" href={`${api}/profiles/${selectedId}/resumes/${materials.resume.id}/download`}>Baixar currículo DOCX</a>{materials.answers.map((answer) => <p key={answer.question}><strong>{answer.question}</strong><br />{answer.answer}</p>)}</div>}</article>
-        <article className="card"><h2>Auditoria</h2>{audit.length ? audit.slice(0, 12).map((event) => <p key={event.id}>{event.event_type} <span>{new Date(event.occurred_at).toLocaleString("pt-BR")}</span></p>) : <p>Nenhum evento.</p>}</article>
+        <article className="card"><h2>Auditoria</h2><form className="audit-filters" onSubmit={filterAudit}><label>De<input type="date" value={auditFrom} onChange={(event) => setAuditFrom(event.target.value)} /></label><label>Até<input type="date" value={auditTo} onChange={(event) => setAuditTo(event.target.value)} /></label><label>Plataforma<select value={auditPlatform} onChange={(event) => setAuditPlatform(event.target.value)}><option value="">Todas</option>{platforms.map((platform) => <option key={platform.platform} value={platform.platform}>{platform.platform}</option>)}</select></label><button>Filtrar auditoria</button></form>{audit.length ? audit.slice(0, 50).map((event) => <p key={event.id}>{event.event_type}{typeof event.payload.platform === "string" && ` · ${event.payload.platform}`} <span>{new Date(event.occurred_at).toLocaleString("pt-BR")}</span></p>) : <p>Nenhum evento para os filtros.</p>}</article>
       </> : <article className="card"><h2>Comece por um perfil</h2><p>Crie ou selecione um perfil.</p></article>}</section>
     </section>
   </main>;

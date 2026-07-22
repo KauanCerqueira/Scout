@@ -25,7 +25,10 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["backend.app", "backend.app.core"]
+packages = ["backend.app", "backend.app.core", "backend.app.workers"]
+
+[project.scripts]
+scout-enqueue-discovery = "backend.app.workers.cli:enqueue_discovery_once"
 
 [dependency-groups]
 dev = [

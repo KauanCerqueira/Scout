@@ -56,6 +56,25 @@ class ProfileRead(BaseModel):
     version_number: int
 
 
+class ProfileVersionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    profile_id: str
+    number: int
+    label: str
+    profession: str
+    target_roles: list[str]
+    locations: list[str]
+    work_models: list[str]
+    known_gaps: list[str]
+    salary_min_brl: int | None
+    salary_max_brl: int | None
+    attributes: dict[str, Any]
+    confirmed_at: datetime | None
+    created_at: datetime
+
+
 class ProfileSettingsRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

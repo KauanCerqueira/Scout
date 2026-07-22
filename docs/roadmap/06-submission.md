@@ -33,7 +33,9 @@ teto diário, modo do perfil e o protocolo humano para MFA/CAPTCHA.
   combinação de perfil e plataforma.
 - A reserva transacional, os estados ambíguos e a política de retry estão no
   [ADR 0007](../adr/0007-submission-idempotente.md).
-- Dois workers podem observar o mesmo lease ativo antes de `mark_submitting`;
-  a transação impede dois efeitos externos, mas o perdedor recebe conflito
-  `409`. Transformar esse conflito seguro em no-op explícito é melhoria local
-  pendente, sem autorização para repetir submission.
+- O claim informa explicitamente se o worker adquiriu o lease. Workers
+  duplicados observam o estado persistido e encerram sem pré-clique; somente o
+  adquirente pode avançar para `em_envio`.
+- A retomada de `aguardando_humano` permanece pendente e deve usar a mesma
+  sessão visível, token válido, novo preflight e transição própria; claim
+  genérico nunca retoma MFA/CAPTCHA.

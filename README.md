@@ -37,5 +37,20 @@ python -m rq.cli worker scout-discovery --url redis://localhost:6379/0
 ```
 
 O segundo comando deve imprimir `True`. O serviço `redis-server` está
-habilitado para iniciar com a distro; se o WSL tiver sido encerrado, o primeiro
-comando inicia a distro e garante que o serviço esteja ativo.
+habilitado para iniciar com a distro, mas uma distro WSL parada não é iniciada
+por uma conexão TCP do Windows; execute sempre o primeiro comando antes do
+worker após reiniciar o Windows ou encerrar o WSL.
+
+Para iniciar Redis, worker e agendador diário juntos (processos ocultos):
+
+```powershell
+cd A:\Scout
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\start-workers.ps1
+```
+
+Para enfileirar uma rodada imediatamente (funciona mesmo quando a pasta de
+scripts do Python do usuário não está no `PATH`):
+
+```powershell
+python -m backend.app.workers.cli
+```

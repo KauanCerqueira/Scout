@@ -53,6 +53,25 @@ def generate_profile_questions(proposal: dict) -> list[dict]:
     return questions if isinstance(questions, list) else []
 
 
+def _source_domain(url: str) -> str:
+    hostname = urlparse(url).hostname or ""
+    labels = hostname.casefold().split(".")
+    if len(labels) >= 3 and ".".join(labels[-2:]) in {"com.br", "org.br", "net.br", "gov.br"}:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:]) if len(labels) >= 2 else hostname.casefold()
+
+
+def _brl_observations(text: str) -> list[tuple[int, str]]:
+    observations: list[tuple[int, str]] = []
+    for match in re.finditer(r"[^.\n]{0,120}R\$\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)(?:,[0-9]{2})?[^.\n]{0,120}", text, flags=re.IGNORECASE):
+        excerpt = " ".join(match.group(0).split())
+        normalized = excerpt.casefold()
+        if not any(term in normalized for term in ("salário", "salario", "salarial", "mensal", "por mês", "remuneração", "remuneracao")):
+            continue
+        observations.append((int(match.group(1).replace(".", "")), excerpt[:300]))
+    return observations
+
+
 def external_salary_research(target_role: str, location: str | None) -> dict:
     tavily_key = _secret("scout_busca")
     if not tavily_key or not _secret("scout_deepseek"):
@@ -67,7 +86,7 @@ def external_salary_research(target_role: str, location: str | None) -> dict:
     evidence = []
     for item in results:
         url = str(item.get("url", ""))
-        domain = urlparse(url).netloc.casefold().removeprefix("www.")
+        domain = _source_domain(url)
         if not domain:
             continue
         evidence.append({"origin": "busca_externa", "source": domain, "url": url, "title": str(item.get("title", "")), "content": str(item.get("content", ""))[:3000]})
@@ -82,7 +101,21 @@ def external_salary_research(target_role: str, location: str | None) -> dict:
     citations = synthesis.get("citations", [])
     minimum, maximum = synthesis.get("suggested_min_brl"), synthesis.get("suggested_max_brl")
     valid_numbers = isinstance(minimum, int) and isinstance(maximum, int) and 0 <= minimum <= maximum
-    cited_domains = {urlparse(url).netloc.casefold().removeprefix("www.") for url in citations if url in allowed_urls}
-    if not valid_numbers or len(cited_domains) < 2:
+    cited_items = [item for item in evidence if item["url"] in citations]
+    cited_domains = {item["source"] for item in cited_items}
+    observations = {item["url"]: _brl_observations(item["content"]) for item in cited_items}
+    supporting_domains = {
+        item["source"]
+        for item in cited_items
+        if any(amount in {minimum, maximum} for amount, _excerpt in observations[item["url"]])
+    }
+    cited_amounts = {amount for items in observations.values() for amount, _excerpt in items}
+    bounds_anchored = valid_numbers and minimum in cited_amounts and maximum in cited_amounts
+    if not bounds_anchored or len(cited_domains) < 2 or len(supporting_domains) < 2:
         return {"origin": "insuficiente", "evidence": evidence, "manual_salary_required": True, "suggested_min_brl": None, "suggested_max_brl": None}
-    return {"origin": "busca_externa", "evidence": [{key: value for key, value in item.items() if key != "content"} for item in evidence], "manual_salary_required": False, "suggested_min_brl": minimum, "suggested_max_brl": maximum, "citations": citations}
+    safe_evidence = []
+    for item in evidence:
+        safe_item = {key: value for key, value in item.items() if key != "content"}
+        safe_item["salary_excerpts"] = [excerpt for _amount, excerpt in _brl_observations(item["content"])]
+        safe_evidence.append(safe_item)
+    return {"origin": "busca_externa", "evidence": safe_evidence, "manual_salary_required": False, "suggested_min_brl": minimum, "suggested_max_brl": maximum, "citations": citations}

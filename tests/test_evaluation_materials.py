@@ -75,3 +75,39 @@ def test_resume_download_isolated_by_profile(client, tmp_path, monkeypatch) -> N
     ).json()
     resume = client.post(f"/profiles/{profile_a}/evaluations/{evaluation['id']}/materials", json={}).json()["resume"]
     assert client.get(f"/profiles/{profile_b}/resumes/{resume['id']}/download").status_code == 404
+
+
+def test_editing_active_profile_keeps_new_version_eligible_for_scoring_and_materials(client, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("SCOUT_STORAGE_DIR", str(tmp_path))
+    profile_id = _active_profile(client)
+    current = client.get(f"/profiles/{profile_id}/versions").json()[0]
+    updated = client.put(
+        f"/profiles/{profile_id}",
+        json={
+            "label": "Pessoa atualizada",
+            "profession": current["profession"],
+            "target_roles": current["target_roles"],
+            "locations": current["locations"],
+            "work_models": current["work_models"],
+            "known_gaps": current["known_gaps"],
+            "salary_min_brl": current["salary_min_brl"],
+            "salary_max_brl": current["salary_max_brl"],
+            "attributes": current["attributes"],
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "ativo"
+    latest = client.get(f"/profiles/{profile_id}/versions").json()[0]
+    assert latest["confirmed_at"] is not None
+
+    evaluation = client.post(
+        f"/profiles/{profile_id}/evaluations",
+        json={"job": {"source": "fixture", "url": "https://example.test/job/after-edit", "title": "Python", "description": "Python APIs remoto", "work_model": "remoto"}},
+    )
+    assert evaluation.status_code == 201
+    assert evaluation.json()["profile_version_id"] == latest["id"]
+    materials = client.post(
+        f"/profiles/{profile_id}/evaluations/{evaluation.json()['id']}/materials",
+        json={},
+    )
+    assert materials.status_code == 201

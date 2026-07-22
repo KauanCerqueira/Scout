@@ -99,9 +99,11 @@ separada das credenciais de plataforma de candidatura por perfil (ver
 ## Rascunhos e ponto operacional
 
 Se a pessoa abandonar o wizard, o perfil fica salvo como `rascunho` inativo e
-pode ser retomado depois. Custo por chamada de DeepSeek e Tavily ainda precisa
-ser acompanhado durante a operação, para calibrar o limite prático de
-perguntas.
+pode ser retomado depois. A API lista as sessões somente dentro do perfil e o
+painel restaura a sessão não confirmada mais recente, incluindo respostas,
+decisões de gaps e pesquisa salarial. Custo por chamada de DeepSeek e Tavily
+ainda precisa ser acompanhado durante a operação, para calibrar o limite
+prático de perguntas.
 
 O arquivo bruto e o texto integral extraído são descartados após a etapa de
 extração. O rascunho retém somente hash, tamanho, quantidade de caracteres e

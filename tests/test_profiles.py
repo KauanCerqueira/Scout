@@ -69,6 +69,23 @@ def test_profile_edits_create_an_immutable_new_version(client) -> None:
     assert read.json()["version_number"] == 2
     assert read.json()["current_version_id"] != profile["current_version_id"]
 
+    versions = client.get(f"/profiles/{profile['id']}/versions")
+    assert versions.status_code == 200
+    assert [version["number"] for version in versions.json()] == [2, 1]
+    assert versions.json()[0]["attributes"] == {"languages": ["Python", "SQL"]}
+    assert versions.json()[1]["attributes"] == {"languages": ["Python"]}
+
+
+def test_profile_version_history_is_isolated(client) -> None:
+    profile_a = create_draft(client, "Perfil A")
+    profile_b = create_draft(client, "Perfil B")
+
+    versions_a = client.get(f"/profiles/{profile_a['id']}/versions").json()
+    versions_b = client.get(f"/profiles/{profile_b['id']}/versions").json()
+
+    assert {version["profile_id"] for version in versions_a} == {profile_a["id"]}
+    assert {version["profile_id"] for version in versions_b} == {profile_b["id"]}
+
 
 def test_unknown_profile_never_returns_other_profile_data(client) -> None:
     create_draft(client, "Perfil A")

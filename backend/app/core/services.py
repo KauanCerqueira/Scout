@@ -9,6 +9,7 @@ from .models import AuditLog, Profile, ProfileSettings, ProfileStatus, ProfileVe
 from .schemas import (
     ProfileDraftCreate,
     ProfileRead,
+    ProfileVersionRead,
     ProfileSettingsRead,
     ProfileSettingsUpdate,
     ProfileVersionCreate,
@@ -68,6 +69,16 @@ def get_profile(session: Session, profile_id: str) -> ProfileRead:
     return _profile_read(profile, get_current_version_or_404(session, profile))
 
 
+def list_profile_versions(session: Session, profile_id: str) -> list[ProfileVersionRead]:
+    get_profile_or_404(session, profile_id)
+    versions = session.exec(
+        select(ProfileVersion)
+        .where(ProfileVersion.profile_id == profile_id)
+        .order_by(ProfileVersion.number.desc())
+    ).all()
+    return [ProfileVersionRead.model_validate(version) for version in versions]
+
+
 def create_profile_version(
     session: Session, profile_id: str, data: ProfileVersionCreate
 ) -> ProfileRead:
@@ -76,6 +87,7 @@ def create_profile_version(
     version = ProfileVersion(
         profile_id=profile.id,
         number=current.number + 1,
+        confirmed_at=datetime.now(UTC) if profile.status == ProfileStatus.ACTIVE else None,
         **data.model_dump(),
     )
     profile.current_version_id = version.id

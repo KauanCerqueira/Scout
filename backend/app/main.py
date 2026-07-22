@@ -6,16 +6,18 @@ import json
 
 import keyring
 
-from fastapi import Depends, FastAPI, File, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
 from .core.db import get_session
+from .core.constants import SUPPORTED_PLATFORMS
 from .core.models import AuditLog, ProfilePlatformConfig
 from .core.schemas import (
     ProfileDraftCreate,
     ProfileRead,
+    ProfileVersionRead,
     ProfileSettingsRead,
     ProfileSettingsUpdate,
     ProfileVersionCreate,
@@ -51,6 +53,7 @@ from .core.onboarding import (
     confirm_session,
     create_session,
     get_session_or_404,
+    list_sessions,
     research_salary,
     save_answers,
     upload_resume,
@@ -73,6 +76,7 @@ from .core.services import (
     get_profile,
     get_settings,
     list_profiles,
+    list_profile_versions,
     update_settings,
 )
 
@@ -89,6 +93,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+
+
+def require_supported_platform(platform: str) -> None:
+    if platform not in SUPPORTED_PLATFORMS:
+        raise HTTPException(status_code=422, detail="Plataforma fora do MVP")
 
 
 @app.get("/health")
@@ -131,6 +140,7 @@ def read_platforms(profile_id: str, session: Session = Depends(get_session)):
 
 @app.patch("/profiles/{profile_id}/platforms/{platform}", response_model=PlatformConfigRead)
 def patch_platform(profile_id: str, platform: str, data: PlatformConfigUpdate, session: Session = Depends(get_session)):
+    require_supported_platform(platform)
     get_profile(session, profile_id)
     config = session.exec(select(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == profile_id, ProfilePlatformConfig.platform == platform)).first()
     if config is None:
@@ -146,6 +156,7 @@ def patch_platform(profile_id: str, platform: str, data: PlatformConfigUpdate, s
 
 @app.put("/profiles/{profile_id}/platforms/{platform}/credential", response_model=PlatformConfigRead)
 def save_platform_credential(profile_id: str, platform: str, data: PlatformCredentialWrite, session: Session = Depends(get_session)):
+    require_supported_platform(platform)
     get_profile(session, profile_id)
     keyring.set_password(f"scout:{profile_id}:{platform}", "credential", json.dumps(data.model_dump()))
     config = session.exec(select(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == profile_id, ProfilePlatformConfig.platform == platform)).first()
@@ -172,6 +183,11 @@ def create_onboarding(data: OnboardingSessionCreate, session: Session = Depends(
 @app.get("/profiles/{profile_id}/onboarding/{onboarding_id}", response_model=OnboardingSessionRead)
 def read_onboarding(profile_id: str, onboarding_id: str, session: Session = Depends(get_session)) -> OnboardingSessionRead:
     return get_session_or_404(session, profile_id, onboarding_id)
+
+
+@app.get("/profiles/{profile_id}/onboarding", response_model=list[OnboardingSessionRead])
+def read_onboarding_sessions(profile_id: str, session: Session = Depends(get_session)) -> list[OnboardingSessionRead]:
+    return list_sessions(session, profile_id)
 
 
 @app.post("/profiles/{profile_id}/onboarding/{onboarding_id}/resume", response_model=OnboardingSessionRead)
@@ -204,6 +220,11 @@ def read_profile(profile_id: str, session: Session = Depends(get_session)) -> Pr
     return get_profile(session, profile_id)
 
 
+@app.get("/profiles/{profile_id}/versions", response_model=list[ProfileVersionRead])
+def read_profile_versions(profile_id: str, session: Session = Depends(get_session)) -> list[ProfileVersionRead]:
+    return list_profile_versions(session, profile_id)
+
+
 @app.put("/profiles/{profile_id}", response_model=ProfileRead)
 def version_profile(
     profile_id: str,
@@ -228,13 +249,15 @@ def patch_profile_settings(
 
 
 @app.get("/profiles/{profile_id}/audit-logs", response_model=list[AuditLog])
-def read_audit_logs(profile_id: str, limit: int = 50, offset: int = 0, date_from: datetime | None = None, date_to: datetime | None = None, session: Session = Depends(get_session)) -> list[AuditLog]:
+def read_audit_logs(profile_id: str, limit: int = 50, offset: int = 0, date_from: datetime | None = None, date_to: datetime | None = None, platform: str | None = None, session: Session = Depends(get_session)) -> list[AuditLog]:
     get_profile(session, profile_id)
     statement = select(AuditLog).where(AuditLog.profile_id == profile_id)
     if date_from:
         statement = statement.where(AuditLog.occurred_at >= date_from)
     if date_to:
         statement = statement.where(AuditLog.occurred_at <= date_to)
+    if platform:
+        statement = statement.where(AuditLog.payload["platform"].as_string() == platform)
     return session.exec(statement.order_by(AuditLog.occurred_at.desc()).offset(max(0, offset)).limit(min(max(1, limit), 200))).all()
 
 
@@ -298,6 +321,7 @@ def read_daily_digest(profile_id: str, session: Session = Depends(get_session)) 
 
 @app.get("/sources/{platform}/health", response_model=SourceHealthRead)
 def read_source_health(platform: str, session: Session = Depends(get_session)) -> SourceHealthRead:
+    require_supported_platform(platform)
     return get_source_health(session, platform)
 
 
@@ -307,6 +331,7 @@ def set_source_health(
     data: SourceHealthUpdate,
     session: Session = Depends(get_session),
 ) -> SourceHealthRead:
+    require_supported_platform(platform)
     return update_source_health(session, platform, data)
 
 
@@ -316,4 +341,5 @@ def create_authentication_challenge(
     data: ChallengeRegister,
     session: Session = Depends(get_session),
 ) -> ChallengeOutcome:
+    require_supported_platform(data.platform)
     return register_authentication_challenge(session, profile_id, data)

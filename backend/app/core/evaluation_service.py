@@ -34,6 +34,9 @@ def _job_hash(job: Job) -> str:
 
 
 def evaluate_job(session: Session, profile_id: str, data: EvaluationCreate) -> Evaluation:
+    session.rollback()
+    if session.get_bind().dialect.name == "sqlite":
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
     profile = get_profile_or_404(session, profile_id)
     version = get_current_version_or_404(session, profile)
     settings = session.get(ProfileSettings, profile_id)
@@ -42,7 +45,26 @@ def evaluate_job(session: Session, profile_id: str, data: EvaluationCreate) -> E
     job = session.exec(select(Job).where(Job.source == data.job.source, Job.url == data.job.url)).first()
     if job is None:
         job = Job(**data.job.model_dump())
+    else:
+        for field, value in data.job.model_dump().items():
+            setattr(job, field, value)
     job.content_hash = _job_hash(job)
+    session.add(job)
+    session.flush()
+    existing = session.exec(
+        select(Evaluation).where(
+            Evaluation.profile_id == profile_id,
+            Evaluation.profile_version_id == version.id,
+            Evaluation.job_id == job.id,
+            Evaluation.scorer_version == "1",
+            Evaluation.job_content_hash == job.content_hash,
+        )
+    ).first()
+    if existing is not None:
+        session.add(job)
+        session.commit()
+        session.refresh(existing)
+        return existing
     result = score_job(profile.status, version, settings.application_mode, settings.score_threshold, job)
     evaluation = Evaluation(profile_id=profile_id, profile_version_id=version.id, job_id=job.id, score=result.score, decision=result.decision, reason=result.reason, breakdown=result.breakdown, job_content_hash=job.content_hash)
     session.add_all([job, evaluation])
@@ -113,6 +135,8 @@ def generate_materials(session: Session, profile_id: str, evaluation_id: str, da
     job = session.get(Job, evaluation.job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Vaga nÃ£o encontrada")
+    if evaluation.job_content_hash != _job_hash(job):
+        raise HTTPException(status_code=409, detail="A vaga mudou desde a avaliação; avalie novamente antes de gerar materiais")
     content = build_resume_bytes(version, job)
     digest = hashlib.sha256(content).hexdigest()
     storage_root = Path(os.getenv("SCOUT_STORAGE_DIR", ".scout-storage")).resolve()

@@ -84,6 +84,16 @@ def get_session_or_404(session: Session, profile_id: str, onboarding_id: str) ->
     return wizard
 
 
+def list_sessions(session: Session, profile_id: str) -> list[dict]:
+    get_profile_or_404(session, profile_id)
+    wizards = session.exec(
+        select(OnboardingSession)
+        .where(OnboardingSession.profile_id == profile_id)
+        .order_by(OnboardingSession.updated_at.desc())
+    ).all()
+    return [_read(wizard) for wizard in wizards]
+
+
 def extract_resume_text(filename: str, media_type: str, content: bytes) -> str:
     if len(content) == 0 or len(content) > MAX_RESUME_BYTES:
         raise HTTPException(status_code=422, detail="Arquivo vazio ou maior que 8 MB")

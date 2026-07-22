@@ -72,7 +72,7 @@ class Profile(SQLModel, table=True):
     __tablename__ = "profiles"
 
     id: str = Field(default_factory=new_id, primary_key=True)
-    status: ProfileStatus = Field(default=ProfileStatus.DRAFT, index=True)
+    status: ProfileStatus = Field(default=ProfileStatus.DRAFT, sa_column=Column(String(20), nullable=False, index=True))
     current_version_id: str | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utc_now, nullable=False)
     updated_at: datetime = Field(default_factory=utc_now, nullable=False)
@@ -87,13 +87,13 @@ class ProfileVersion(SQLModel, table=True):
     number: int = Field(ge=1)
     label: str = Field(min_length=1, max_length=120)
     profession: str = Field(min_length=1, max_length=120)
-    target_roles: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    locations: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    work_models: list[str] = Field(default_factory=list, sa_column=Column(JSON))
-    known_gaps: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    target_roles: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    locations: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    work_models: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    known_gaps: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     salary_min_brl: int | None = Field(default=None, ge=0)
     salary_max_brl: int | None = Field(default=None, ge=0)
-    attributes: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    attributes: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     confirmed_at: datetime | None = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now, nullable=False)
 
@@ -102,7 +102,7 @@ class ProfileSettings(SQLModel, table=True):
     __tablename__ = "profile_settings"
 
     profile_id: str = Field(foreign_key="profiles.id", primary_key=True)
-    application_mode: ApplicationMode = Field(default=ApplicationMode.MANUAL)
+    application_mode: ApplicationMode = Field(default=ApplicationMode.MANUAL, sa_column=Column(String(20), nullable=False))
     score_threshold: int = Field(default=70, ge=0, le=100)
     daily_submission_limit: int = Field(default=10, ge=0)
     kill_switch_enabled: bool = Field(default=False)
@@ -195,6 +195,16 @@ class ResumeUpload(SQLModel, table=True):
 
 class Evaluation(SQLModel, table=True):
     __tablename__ = "evaluations"
+    __table_args__ = (
+        UniqueConstraint(
+            "profile_id",
+            "profile_version_id",
+            "job_id",
+            "scorer_version",
+            "job_content_hash",
+            name="uq_evaluations_snapshot",
+        ),
+    )
 
     id: str = Field(default_factory=new_id, primary_key=True)
     profile_id: str = Field(foreign_key="profiles.id", index=True)
@@ -207,6 +217,13 @@ class Evaluation(SQLModel, table=True):
     scorer_version: str = Field(default="1", max_length=20)
     job_content_hash: str | None = Field(default=None, max_length=64)
     created_at: datetime = Field(default_factory=utc_now, nullable=False)
+
+
+class EvaluationAlias(SQLModel, table=True):
+    __tablename__ = "evaluation_aliases"
+
+    alias_id: str = Field(primary_key=True)
+    evaluation_id: str = Field(foreign_key="evaluations.id", index=True)
 
 
 class GeneratedResume(SQLModel, table=True):
@@ -287,7 +304,7 @@ class AuditLog(SQLModel, table=True):
     job_id: str | None = Field(default=None, foreign_key="jobs.id", index=True)
     event_type: str = Field(max_length=80)
     automatic_submission_succeeded: bool = Field(default=False)
-    payload: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    payload: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     occurred_at: datetime = Field(default_factory=utc_now, nullable=False, index=True)
 
 
@@ -298,9 +315,9 @@ class ManualReviewItem(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     profile_id: str = Field(foreign_key="profiles.id", index=True)
     job_id: str | None = Field(default=None, foreign_key="jobs.id", index=True)
-    reason: ManualReviewReason
-    status: ManualReviewStatus = Field(default=ManualReviewStatus.PENDING)
+    reason: ManualReviewReason = Field(sa_column=Column(String(50), nullable=False))
+    status: ManualReviewStatus = Field(default=ManualReviewStatus.PENDING, sa_column=Column(String(20), nullable=False))
     idempotency_key: str = Field(min_length=1, max_length=200)
-    details: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    details: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     created_at: datetime = Field(default_factory=utc_now, nullable=False)
     decided_at: datetime | None = Field(default=None)

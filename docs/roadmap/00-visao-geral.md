@@ -9,13 +9,13 @@ Convenção de status: `Não iniciado` / `Em andamento` / `Bloqueado` / `Conclu�
 
 | # | Fase | Roadmap | Status | Depende de |
 |---|---|---|---|---|
-| 1 | Camada de dados (models + db) | [01-camada-de-dados.md](01-camada-de-dados.md) | Em andamento | — |
+| 1 | Camada de dados (models + db) | [01-camada-de-dados.md](01-camada-de-dados.md) | Concluído | — |
 | 2 | Fit-scoring | [02-fit-scoring.md](02-fit-scoring.md) | Concluído | Camada de dados |
 | 3 | Camada de segurança (safety) | [03-safety.md](03-safety.md) | Concluído | Camada de dados |
 | 4 | Discovery (crawlers) | [04-discovery.md](04-discovery.md) | Em validação | Perfil ativo, safety |
 | 5 | Generator (currículo + respostas) | [05-generator.md](05-generator.md) | Concluído | Camada de dados, fit-scoring |
 | 6 | Submission | [06-submission.md](06-submission.md) | Em andamento | Safety, discovery, generator |
-| 7 | API (FastAPI) | [07-api.md](07-api.md) | Em andamento | Camada de dados, safety |
+| 7 | API (FastAPI) | [07-api.md](07-api.md) | Concluído | Camada de dados, safety |
 | 8 | Painel web (Next.js) | [08-painel-web.md](08-painel-web.md) | Em andamento | API |
 | 9 | Bot Telegram (posterior ao MVP) | [09-bot-telegram.md](09-bot-telegram.md) | Posterior ao MVP | API |
 | 10 | Validação multi-fonte | [10-expansao-multi-fonte.md](10-expansao-multi-fonte.md) | Aguardando contas/teste real | Discovery, submission |

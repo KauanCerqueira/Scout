@@ -1,6 +1,6 @@
 # Roadmap — Fase 7: API (FastAPI)
 
-Status: **Em andamento**
+Status: **Concluído**
 
 Contexto de domínio relevante: [docs/context/architecture/context.md](../context/architecture/context.md)
 
@@ -25,6 +25,8 @@ generator/submission.
 - [x] Endpoint de configuração: teto diário e plataformas habilitadas.
 - [x] Endpoint de perfil: ler/editar perfil-base e critérios de busca
       (cria nova versão, não sobrescreve).
+- [x] Endpoint de histórico de versões, sempre isolado pelo `perfil_id` da
+      rota.
 - [x] Endpoints do wizard: upload, extração local segura, perguntas, rascunho, pesquisa
       salarial e confirmação final do perfil.
 - [x] Endpoint de vaga colada manualmente (fluxo do LinkedIn): recebe texto da

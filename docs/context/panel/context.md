@@ -32,3 +32,7 @@ para a nota sobre isso não conflitar com a decisão de usar Python no core).
 
 Roda somente em máquina Windows local, sob demanda, sem autenticação no painel
 ou na API enquanto não houver exposição fora da máquina.
+
+Editar o perfil-base sempre cria uma nova `ProfileVersion`; a versão anterior
+permanece no histórico. Filtros de auditoria são enviados à API com o
+`perfil_id` ativo, intervalo UTC derivado das datas locais e plataforma.

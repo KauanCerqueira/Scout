@@ -91,3 +91,26 @@ def test_unknown_profile_never_returns_other_profile_data(client) -> None:
     create_draft(client, "Perfil A")
     response = client.get("/profiles/id-inexistente/settings")
     assert response.status_code == 404
+
+
+def test_deleting_a_profile_removes_it_and_its_settings(client) -> None:
+    profile = create_draft(client, "Perfil descartável")
+
+    deleted = client.delete(f"/profiles/{profile['id']}")
+    assert deleted.status_code == 204
+    assert client.get(f"/profiles/{profile['id']}").status_code == 404
+    assert client.get(f"/profiles/{profile['id']}/settings").status_code == 404
+
+
+def test_deleting_a_profile_does_not_affect_other_profiles(client) -> None:
+    profile_a = create_draft(client, "Perfil A")
+    profile_b = create_draft(client, "Perfil B")
+
+    client.delete(f"/profiles/{profile_a['id']}")
+
+    assert client.get(f"/profiles/{profile_a['id']}").status_code == 404
+    assert client.get(f"/profiles/{profile_b['id']}").status_code == 200
+
+
+def test_deleting_unknown_profile_returns_404(client) -> None:
+    assert client.delete("/profiles/id-inexistente").status_code == 404

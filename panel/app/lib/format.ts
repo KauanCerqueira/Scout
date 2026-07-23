@@ -4,7 +4,7 @@ export const split = (value: string) => value.split(",").map((item) => item.trim
 
 export const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-export function attributeChips(attributes: unknown): string[] {
+function flattenAttributes(attributes: unknown): string[] {
   if (Array.isArray(attributes)) return attributes.filter((item): item is string => typeof item === "string");
   if (attributes && typeof attributes === "object") {
     return Object.entries(attributes as Record<string, unknown>).flatMap(([key, value]) => {
@@ -14,6 +14,23 @@ export function attributeChips(attributes: unknown): string[] {
     });
   }
   return [];
+}
+
+export function attributeChips(attributes: unknown): string[] {
+  return flattenAttributes(attributes);
+}
+
+const FACT_CHIP_MAX_LENGTH = 48;
+
+/** Fatos curtos (skills, ferramentas) viram chip; fatos longos (experiências,
+ * formação, conquistas) viram lista legível — misturar os dois formatos no
+ * mesmo chip deixa frases longas ilegíveis dentro de uma pílula. */
+export function splitFactsBySize(attributes: unknown): { chips: string[]; notes: string[] } {
+  const facts = flattenAttributes(attributes);
+  return {
+    chips: facts.filter((fact) => fact.length <= FACT_CHIP_MAX_LENGTH),
+    notes: facts.filter((fact) => fact.length > FACT_CHIP_MAX_LENGTH),
+  };
 }
 
 export function normalizeAttributes(attributes: unknown): Record<string, unknown> {
@@ -86,6 +103,52 @@ const EVALUATION_REASON_LABELS: Record<string, string> = {
 export function evaluationReasonLabel(reason: string | null): string | null {
   if (!reason) return null;
   return EVALUATION_REASON_LABELS[reason] ?? humanize(reason);
+}
+
+export function fitBand(score: number | null): string {
+  if (score === null) return "Revisao manual";
+  if (score >= 80) return "Forte match";
+  if (score >= 60) return "Bom potencial";
+  return "Baixo fit";
+}
+
+export function evaluationHighlights(breakdown: Record<string, unknown>): {
+  opportunities: string[];
+  attention: string[];
+  improvements: string[];
+} {
+  const matchedTerms = Array.isArray(breakdown.matched_terms)
+    ? breakdown.matched_terms.filter((item): item is string => typeof item === "string")
+    : [];
+  const consideredTerms = Array.isArray(breakdown.considered_terms)
+    ? breakdown.considered_terms.filter((item): item is string => typeof item === "string")
+    : [];
+  const matchedGaps = Array.isArray(breakdown.matched_gaps)
+    ? breakdown.matched_gaps.filter((item): item is string => typeof item === "string")
+    : [];
+  const penalty = typeof breakdown.penalty === "number" ? breakdown.penalty : 0;
+
+  const unmatchedTerms = consideredTerms.filter((term) => !matchedTerms.includes(term));
+
+  const opportunities = matchedTerms.length
+    ? matchedTerms.slice(0, 4).map((term) => `Seu perfil conversa com "${term}".`)
+    : ["O Scout encontrou aderencia inicial suficiente para continuar a analise desta vaga."];
+
+  const attention = [
+    ...matchedGaps.slice(0, 2).map((gap) => `A vaga menciona "${gap}", que hoje nao esta confirmado no seu perfil.`),
+    ...(penalty > 0 ? ["Alguns criterios da vaga pedem mais cautela antes de seguir automaticamente."] : []),
+    ...unmatchedTerms.slice(0, 2).map((term) => `Vale revisar melhor como voce se apresenta em relacao a "${term}".`),
+  ].slice(0, 3);
+
+  const improvements = unmatchedTerms.length
+    ? unmatchedTerms.slice(0, 3).map((term) => `Se essa vaga faz sentido para voce, reforce no material qualquer experiencia real ligada a "${term}".`)
+    : ["O proximo passo mais util agora e gerar material sob medida para esta vaga."];
+
+  return {
+    opportunities,
+    attention: attention.length ? attention : ["Nenhum alerta critico apareceu nessa primeira leitura."],
+    improvements,
+  };
 }
 
 export const PLATFORM_FIELD_LABELS: Record<"discovery_enabled" | "submission_enabled", string> = {

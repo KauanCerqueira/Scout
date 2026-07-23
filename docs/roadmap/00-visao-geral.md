@@ -20,6 +20,7 @@ Convenção de status: `Não iniciado` / `Em andamento` / `Bloqueado` / `Conclu�
 | 9 | Bot Telegram (posterior ao MVP) | [09-bot-telegram.md](09-bot-telegram.md) | Posterior ao MVP | API |
 | 10 | Validação multi-fonte | [10-expansao-multi-fonte.md](10-expansao-multi-fonte.md) | Aguardando contas/teste real | Discovery, submission |
 | 11 | Onboarding de perfil assistido por IA | [11-onboarding-ia.md](11-onboarding-ia.md) | Em andamento | Camada de dados, API, painel |
+| 12 | Transição para SaaS low ticket | [12-saas-low-ticket.md](12-saas-low-ticket.md) | Não iniciado | Loops 1–6 estabilizados, decisão de produto |
 
 ## Ordem de entrega
 
@@ -76,6 +77,28 @@ confirmação explícita da pessoa.
 - Qualquer automação de login ou candidatura no LinkedIn.
 - Qualquer tentativa de contornar CAPTCHA ou verificação de bot.
 - Fabricar ou inflar experiência/competência em qualquer material gerado.
+
+## Próxima macrofase: SaaS low ticket
+
+Depois da base local do MVP, o próximo ciclo do produto deixa de assumir uma
+única máquina confiável e passa a tratar Scout como software hospedado,
+multi-tenant e self-serve. Essa macrofase não substitui as regras duras do
+produto; ela muda empacotamento, operação e persistência.
+
+Direção aprovada para planejamento:
+
+- Autenticação passa a ser requisito. O modelo "sem login" valeu só para a
+  operação local do MVP.
+- PostgreSQL substitui SQLite como store principal da oferta SaaS.
+- Isolamento deixa de ser apenas por `perfil_id` e passa a incluir
+  `account_id` ou tenant equivalente em toda entidade sensível.
+- Billing inicial deve priorizar assinatura mensal simples com limites
+  inclusos; créditos podem existir como métrica interna de consumo ou add-on,
+  não como narrativa principal da oferta.
+- Credenciais de plataforma deixam de depender de `keyring` local e passam a
+  exigir armazenamento seguro compatível com ambiente hospedado.
+- Observabilidade, rate limiting, trilha de auditoria por conta e política de
+  retenção/LGPD passam a ser partes do escopo, não detalhes operacionais.
 
 ## Como usar este board
 

@@ -25,9 +25,11 @@ export function Sidebar({ profiles, selectedId, onSelectProfile, resumeFile, onR
         <span className="title">Novo perfil por currículo</span>
         <p className="notice">Envie o currículo — o Scout extrai nome, profissão e sugere cargos e faixa salarial. Nada é gravado sem sua confirmação.</p>
         <form onSubmit={onSendResume} className="upload-drop">
-          <label className="file-label">
-            Arquivo do currículo (PDF ou DOCX)
+          <span className="upload-caption">Arquivo do currículo (PDF ou DOCX)</span>
+          <label className="file-picker">
             <input required type="file" accept=".pdf,.docx" aria-label="Arquivo do currículo (PDF ou DOCX)" onChange={(event) => onResumeFile(event.target.files?.[0] ?? null)} />
+            <span className="file-picker-button">Escolher arquivo</span>
+            <span className="file-picker-name">{resumeFile ? resumeFile.name : "Nenhum arquivo selecionado"}</span>
           </label>
           {uploading && <p className="hint">Extraindo com IA — pode levar até um minuto. Não feche esta página.</p>}
           <button disabled={uploading}>{uploading && <span className="spinner" />}{uploading ? "Extraindo…" : "Enviar currículo"}</button>

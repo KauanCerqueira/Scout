@@ -73,8 +73,8 @@ def _read(session: OnboardingSession) -> dict:
 
 def create_session(session: Session, data: OnboardingSessionCreate) -> dict:
     profile = Profile()
-    # Placeholder atÃ© o currÃ­culo ser extraÃ­do e a pessoa confirmar nome/profissÃ£o reais no fim do wizard.
-    version = ProfileVersion(profile_id=profile.id, number=1, label="Rascunho sem currÃ­culo", profession="A definir")
+    # Placeholder atÃ© o currículo ser extraÃ­do e a pessoa confirmar nome/profissÃ£o reais no fim do wizard.
+    version = ProfileVersion(profile_id=profile.id, number=1, label="Rascunho sem currículo", profession="A definir")
     profile.current_version_id = version.id
     session.add_all([profile, version, ProfileSettings(profile_id=profile.id)])
     session.flush()  # garante profile/version persistidos antes do FK de onboarding_sessions
@@ -106,19 +106,14 @@ def list_sessions(session: Session, profile_id: str) -> list[dict]:
     return [_read(wizard) for wizard in wizards]
 
 
-def discard_session(session: Session, profile_id: str, onboarding_id: str) -> None:
-    """Descarta um rascunho de onboarding e apaga o perfil em preparação inteiro.
+def _cascade_delete_profile(session: Session, profile: Profile) -> None:
+    """Apaga um perfil e tudo que referencia profile_id, em cascata e na ordem dos FKs.
 
-    O perfil criado pelo onboarding é um placeholder até a confirmação; por isso
-    descartar o rascunho remove todas as linhas ligadas a ele, em cascata e na
-    ordem dos FKs. Perfis ativos nunca passam por aqui.
+    Compartilhada entre descartar rascunho e apagar perfil (ativo ou rascunho) — a
+    ordem de remoção é a mesma nos dois casos, só a validação de quando é permitido
+    chamar isso muda entre os dois usos.
     """
-    wizard = get_session_or_404(session, profile_id, onboarding_id)
-    if wizard.stage == OnboardingStage.CONFIRMED:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Este onboarding já foi confirmado e não pode ser descartado")
-    profile = get_profile_or_404(session, profile_id)
-    if profile.status != ProfileStatus.DRAFT:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Somente perfis em preparação podem ser descartados")
+    profile_id = profile.id
     onboarding_ids = [row.id for row in session.exec(select(OnboardingSession).where(OnboardingSession.profile_id == profile_id)).all()]
     evaluation_ids = [row.id for row in session.exec(select(Evaluation).where(Evaluation.profile_id == profile_id)).all()]
     application_ids = [row.id for row in session.exec(select(Application).where(Application.profile_id == profile_id)).all()]
@@ -142,12 +137,39 @@ def discard_session(session: Session, profile_id: str, onboarding_id: str) -> No
     session.commit()
 
 
+def discard_session(session: Session, profile_id: str, onboarding_id: str) -> None:
+    """Descarta um rascunho de onboarding e apaga o perfil em preparação inteiro.
+
+    O perfil criado pelo onboarding é um placeholder até a confirmação; por isso
+    descartar o rascunho remove todas as linhas ligadas a ele. Perfis ativos nunca
+    passam por aqui — ver `delete_profile` para apagar um perfil já confirmado.
+    """
+    wizard = get_session_or_404(session, profile_id, onboarding_id)
+    if wizard.stage == OnboardingStage.CONFIRMED:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Este onboarding já foi confirmado e não pode ser descartado")
+    profile = get_profile_or_404(session, profile_id)
+    if profile.status != ProfileStatus.DRAFT:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Somente perfis em preparação podem ser descartados")
+    _cascade_delete_profile(session, profile)
+
+
+def delete_profile(session: Session, profile_id: str) -> None:
+    """Apaga um perfil por completo, ativo ou rascunho, e tudo o que foi feito em nome dele.
+
+    Ação irreversível: histórico de auditoria, candidaturas, avaliações e
+    currículos gerados desse perfil somem junto. O painel exige confirmação
+    explícita antes de chamar isso.
+    """
+    profile = get_profile_or_404(session, profile_id)
+    _cascade_delete_profile(session, profile)
+
+
 def extract_resume_text(filename: str, media_type: str, content: bytes) -> str:
     if len(content) == 0 or len(content) > MAX_RESUME_BYTES:
         raise HTTPException(status_code=422, detail="Arquivo vazio ou maior que 8 MB")
     kind = ALLOWED_MEDIA_TYPES.get(media_type)
     if kind is None:
-        raise HTTPException(status_code=422, detail="Envie somente currÃ­culo PDF ou DOCX")
+        raise HTTPException(status_code=422, detail="Envie somente currículo PDF ou DOCX")
     try:
         if kind == "pdf":
             if not content.startswith(b"%PDF"):
@@ -158,10 +180,10 @@ def extract_resume_text(filename: str, media_type: str, content: bytes) -> str:
                 raise ValueError("assinatura DOCX invÃ¡lida")
             text = "\n".join(paragraph.text for paragraph in Document(BytesIO(content)).paragraphs)
     except (BadZipFile, ValueError, OSError) as exc:
-        raise HTTPException(status_code=422, detail="NÃ£o foi possÃ­vel ler o currÃ­culo enviado") from exc
+        raise HTTPException(status_code=422, detail="NÃ£o foi possÃ­vel ler o currículo enviado") from exc
     text = text.strip()
     if not text:
-        raise HTTPException(status_code=422, detail="O currÃ­culo nÃ£o possui texto extraÃ­vel")
+        raise HTTPException(status_code=422, detail="O currículo nÃ£o possui texto extraÃ­vel")
     return text
 
 
@@ -175,12 +197,10 @@ def upload_resume(
     # O arquivo bruto Ã© descartado imediatamente; ficam apenas hash/metadados e proposta revisÃ¡vel.
     session.add(ResumeUpload(session_id=wizard.id, sha256=sha256(content).hexdigest(), media_type=media_type, byte_size=len(content), extracted_characters=len(text)))
     proposal = {"source": "curriculo_local", "requires_human_review": True, "proposed_gaps": [], "extracted_characters": len(text)}
-    questions = [
-        {"id": "target_roles", "prompt": "Quais cargos vocÃª busca?", "required": True},
-        {"id": "locations", "prompt": "Quais localidades vocÃª aceita?", "required": True},
-        {"id": "work_models", "prompt": "Quais modelos de trabalho vocÃª aceita?", "required": True},
-        {"id": "known_gaps", "prompt": "Confirme ou rejeite cada gap sugerido; deixe vazio somente se confirmou nÃ£o haver gaps conhecidos.", "required": True},
-    ]
+    # Sem perguntas de fallback: cargos-alvo, localidades, modelo de trabalho e gaps jÃ¡
+    # tÃªm campo prÃ³prio dedicado mais adiante no wizard â€” perguntar de novo aqui seria
+    # duplicado mesmo quando a IA estÃ¡ indisponÃ­vel.
+    questions: list[dict] = []
     try:
         extracted = extract_resume_proposal(text)
         extracted["source"] = "curriculo_deepseek"
@@ -264,6 +284,17 @@ def research_salary(session: Session, profile_id: str, onboarding_id: str, data:
     return _read(wizard)
 
 
+def _aggregate_possible_gaps(suggestions: list[dict]) -> list[dict]:
+    seen: dict[str, dict] = {}
+    for suggestion in suggestions:
+        for gap in suggestion.get("possible_gaps") or []:
+            label = str(gap.get("label", "")).strip()
+            if not label or label.casefold() in seen:
+                continue
+            seen[label.casefold()] = {"label": label, "reason": str(gap.get("reason", "")).strip() or None}
+    return [{"id": f"gap-sugerido-{index}", **gap} for index, gap in enumerate(seen.values())]
+
+
 def suggest_careers(session: Session, profile_id: str, onboarding_id: str) -> dict:
     wizard = get_session_or_404(session, profile_id, onboarding_id)
     proposal = dict(wizard.extracted_proposal)
@@ -277,6 +308,8 @@ def suggest_careers(session: Session, profile_id: str, onboarding_id: str) -> di
             if role:
                 suggestion["salary_research"] = _salary_for_role(session, role, None)
         proposal["career_suggestions"] = suggestions
+        if not proposal.get("proposed_gaps"):
+            proposal["proposed_gaps"] = _aggregate_possible_gaps(suggestions)
         wizard.extracted_proposal = proposal
         wizard.updated_at = datetime.now(UTC)
         session.add(wizard)
@@ -287,4 +320,39 @@ def suggest_careers(session: Session, profile_id: str, onboarding_id: str) -> di
 
 def confirm_session(session: Session, profile_id: str, onboarding_id: str, data: OnboardingConfirm) -> dict:
     wizard = get_session_or_404(session, profile_id, onboarding_id)
-    if wizard.stage == OnboardingStage.CONFIRME
+    if wizard.stage == OnboardingStage.CONFIRMED:
+        return _read(wizard)
+    if wizard.stage != OnboardingStage.READY:
+        raise HTTPException(status_code=409, detail="Conclua a pesquisa salarial ou o fallback manual antes de ativar")
+    if not wizard.answers.get("gaps_confirmation_complete"):
+        raise HTTPException(status_code=409, detail="Confirme explicitamente os gaps conhecidos antes de ativar o perfil")
+    if set(data.confirmed_gap_ids) != set(wizard.answers.get("confirmed_gap_ids", [])):
+        raise HTTPException(status_code=409, detail="Os gaps confirmados diferem das respostas salvas")
+    profile = get_profile_or_404(session, profile_id)
+    current = session.get(ProfileVersion, profile.current_version_id)
+    if current is None:
+        raise HTTPException(status_code=500, detail="Perfil sem versÃ£o atual")
+    proposed = wizard.extracted_proposal.get("proposed_gaps", [])
+    proposed_by_id = {gap.get("id"): gap.get("label") for gap in proposed}
+    known_gaps = list(dict.fromkeys([proposed_by_id[gap_id] for gap_id in data.confirmed_gap_ids if proposed_by_id.get(gap_id)] + list(wizard.answers.get("known_gaps", []))))
+    version = ProfileVersion(profile_id=profile.id, number=current.number + 1, label=data.label, profession=data.profession, target_roles=data.target_roles, locations=data.locations, work_models=data.work_models, known_gaps=known_gaps, salary_min_brl=data.salary_min_brl, salary_max_brl=data.salary_max_brl, attributes=data.attributes, confirmed_at=datetime.now(UTC))
+    settings = session.get(ProfileSettings, profile.id)
+    if settings is None:
+        raise HTTPException(status_code=500, detail="ConfiguraÃ§Ã£o do perfil ausente")
+    settings.application_mode = data.application_mode
+    profile.status = ProfileStatus.ACTIVE
+    profile.current_version_id = version.id
+    profile.updated_at = datetime.now(UTC)
+    wizard.stage = OnboardingStage.CONFIRMED
+    wizard.updated_at = datetime.now(UTC)
+    platform_configs = [
+        ProfilePlatformConfig(profile_id=profile.id, platform=platform)
+        for platform in SUPPORTED_PLATFORMS
+        if session.exec(select(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == profile.id, ProfilePlatformConfig.platform == platform)).first() is None
+    ]
+    session.add_all([version, settings, profile])
+    session.flush()  # garante version persistida antes do FK do AuditLog
+    session.add_all([wizard, *platform_configs, AuditLog(profile_id=profile.id, profile_version_id=version.id, event_type="onboarding_confirmado", payload={"onboarding_session_id": wizard.id})])
+    session.commit()
+    session.refresh(wizard)
+    return _read(wizard)

@@ -223,7 +223,7 @@ def test_career_suggestions_are_grounded_and_cached(client, monkeypatch) -> None
 
     def fake_suggest(_proposal: dict) -> list[dict]:
         call_count["suggest"] += 1
-        return [{"role": "Desenvolvedora Python Pleno", "reason": "Experiencia confirmada em Python"}]
+        return [{"role": "Desenvolvedora Python Pleno", "reason": "Experiencia confirmada em Python", "possible_gaps": []}]
 
     monkeypatch.setattr("backend.app.core.onboarding.suggest_career_paths", fake_suggest)
     monkeypatch.setattr(
@@ -250,3 +250,105 @@ def test_career_suggestions_are_grounded_and_cached(client, monkeypatch) -> None
     second = client.post(f"/profiles/{profile_id}/onboarding/{onboarding_id}/career-suggestions").json()
     assert second["extracted_proposal"]["career_suggestions"] == suggestions
     assert call_count["suggest"] == 1
+
+
+def test_career_suggestions_aggregate_deduplicated_gaps_for_confirmation(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.extract_resume_proposal",
+        lambda _text: {
+            "attributes": {"experiencia_confirmada": ["Python"]},
+            "target_roles_suggested": ["Desenvolvedora Python"],
+            "locations_suggested": ["Brasil"],
+            "proposed_gaps": [],
+        },
+    )
+    monkeypatch.setattr("backend.app.core.onboarding.generate_profile_questions", lambda _proposal: [])
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.suggest_career_paths",
+        lambda _proposal: [
+            {
+                "role": "Desenvolvedora Backend .NET",
+                "reason": "Experiencia com .NET",
+                "possible_gaps": [{"label": "Certificacao AWS", "reason": "Comum nesse tipo de vaga"}],
+            },
+            {
+                "role": "DevOps Engineer",
+                "reason": "Experiencia com Docker",
+                "possible_gaps": [
+                    {"label": "certificacao aws", "reason": "Duplicado por case, deve ser ignorado"},
+                    {"label": "Kubernetes em producao", "reason": "Comum nesse cargo"},
+                ],
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.external_salary_research",
+        lambda _role, _location: {"origin": "insuficiente", "evidence": [], "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True},
+    )
+    monkeypatch.setattr("backend.app.core.onboarding.estimate_salary_unverified", lambda _role, _location: (_ for _ in ()).throw(ValueError("AI indisponivel no teste")))
+
+    wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
+    profile_id, onboarding_id = wizard["profile_id"], wizard["id"]
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+
+    result = client.post(f"/profiles/{profile_id}/onboarding/{onboarding_id}/career-suggestions").json()
+    gaps = result["extracted_proposal"]["proposed_gaps"]
+
+    assert len(gaps) == 2
+    labels = {gap["label"] for gap in gaps}
+    assert labels == {"Certificacao AWS", "Kubernetes em producao"}
+    assert all(gap.get("id") for gap in gaps)
+    assert len({gap["id"] for gap in gaps}) == 2
+
+    # As sugestões de gap viram parte normal do fluxo de decisão de gaps.
+    gap_id = gaps[0]["id"]
+    answered = client.put(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/answers",
+        json={"answers": {}, "confirmed_gap_ids": [gap_id], "rejected_gap_ids": [gaps[1]["id"]]},
+    )
+    assert answered.status_code == 200
+    assert answered.json()["answers"]["known_gaps"] == [gaps[0]["label"]]
+
+
+def test_discard_onboarding_deletes_draft_profile(client) -> None:
+    wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
+    profile_id, onboarding_id = wizard["profile_id"], wizard["id"]
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    discarded = client.delete(f"/profiles/{profile_id}/onboarding/{onboarding_id}")
+    assert discarded.status_code == 204
+    assert client.get(f"/profiles/{profile_id}").status_code == 404
+    assert client.get(f"/profiles/{profile_id}/onboarding/{onboarding_id}").status_code == 404
+    assert client.delete(f"/profiles/{profile_id}/onboarding/{onboarding_id}").status_code == 404
+
+
+def test_discard_onboarding_rejects_confirmed_session(client, monkeypatch) -> None:
+    monkeypatch.setattr("backend.app.core.onboarding.external_salary_research", lambda _role, _location: {"origin": "insuficiente", "evidence": [], "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True})
+    monkeypatch.setattr("backend.app.core.onboarding.estimate_salary_unverified", lambda _role, _location: (_ for _ in ()).throw(ValueError("AI indisponivel no teste")))
+    wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
+    profile_id, onboarding_id = wizard["profile_id"], wizard["id"]
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    client.put(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/answers",
+        json={"answers": {}, "confirmed_gap_ids": [], "rejected_gap_ids": []},
+    )
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/salary-research",
+        json={"target_role": "Assistente JurÃ­dica"},
+    )
+    confirmed = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/confirm",
+        json={"label": "Bianca", "profession": "JurÃ­dico", "target_roles": ["Assistente JurÃ­dica"], "locations": ["SÃ£o Paulo"], "work_models": ["hÃ­brido"], "salary_min_brl": 3000, "salary_max_brl": 5000, "application_mode": "manual"},
+    )
+    assert confirmed.status_code == 200
+    blocked = client.delete(f"/profiles/{profile_id}/onboarding/{onboarding_id}")
+    assert blocked.status_code == 409
+    assert client.get(f"/profiles/{profile_id}").json()["status"] == "ativo"

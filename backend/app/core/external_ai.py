@@ -39,10 +39,22 @@ def _deepseek_json(system: str, user: str) -> dict:
 
 def extract_resume_proposal(text: str) -> dict:
     return _deepseek_json(
-        "Extraia somente fatos literalmente presentes no currÃ­culo. NÃ£o infira anos, competÃªncias, registros ou "
-        "experiÃªncias. Retorne JSON com full_name (nome completo tal como escrito no currÃ­culo, ou null se nÃ£o "
-        "houver), profession_headline (o tÃ­tulo/profissÃ£o como a pessoa se descreve no currÃ­culo, ou null), "
-        "attributes, target_roles_suggested, locations_suggested, proposed_gaps vazio e missing_fields.",
+        "Extraia fatos literalmente presentes no currÃ­culo para full_name (nome completo tal como escrito, ou null), "
+        "profession_headline (tÃ­tulo/profissÃ£o como a pessoa se descreve, ou null) e attributes. NÃ£o infira anos, "
+        "competÃªncias, registros ou experiÃªncias que nÃ£o estejam literalmente escritos para attributes e "
+        "proposed_gaps (deixe proposed_gaps vazio). "
+        "attributes deve ter NO MÃXIMO 15 itens curtos e diretos (poucas palavras cada, nÃ£o frases completas) â€” "
+        "uma pessoa revisando precisa bater o olho e entender, nÃ£o ler um resumo. Priorize o que mais diferencia essa "
+        "pessoa (senioridade, stack principal, formaÃ§Ã£o de maior peso); NUNCA liste o mesmo fato duas vezes com "
+        "palavras diferentes, e prefira agrupar itens relacionados num sÃ³ (ex.: 'SQL Server, PostgreSQL' em vez de "
+        "dois itens separados). Cursos avulsos e certificaÃ§Ãµes curtas sÃ³ entram se nÃ£o houver 15 fatos mais "
+        "relevantes primeiro. "
+        "JÃ¡ target_roles_suggested e locations_suggested SÃƒO sugestÃµes propositais, nÃ£o fatos: infira de 2 a 5 "
+        "cargos plausÃ­veis a partir do cargo/experiÃªncia mais recente e a cidade/estado onde a pessoa mora ou "
+        "trabalha hoje, mesmo que o currÃ­culo nÃ£o use as palavras exatas â€” a pessoa vai revisar e confirmar antes de "
+        "qualquer coisa ser salva. Deixe vazio somente se o currÃ­culo nÃ£o der base nenhuma. Retorne um objeto JSON "
+        "com full_name, profession_headline, attributes, target_roles_suggested, locations_suggested, proposed_gaps "
+        "e missing_fields.",
         text,
     )
 
@@ -51,9 +63,16 @@ def suggest_career_paths(proposal: dict) -> list[dict]:
     parsed = _deepseek_json(
         "Com base exclusivamente nos fatos jÃ¡ extraÃ­dos do currÃ­culo (nunca invente competÃªncia, senioridade ou "
         "experiÃªncia que nÃ£o esteja presente), proponha de 3 a 5 cargos/profissÃµes plausÃ­veis para essa pessoa se "
-        "candidatar. Cada sugestÃ£o deve citar um fato especÃ­fico do currÃ­culo que a justifica. Nunca proponha um "
-        "cargo que exigiria a pessoa parecer ter algo que ela nÃ£o tem. Retorne um objeto JSON no formato "
-        '{"career_suggestions": [{"role": str, "reason": str}]}.',
+        "candidatar. O campo reason NÃƒO Ã© um resumo do perfil profissional da pessoa â€” Ã© uma explicaÃ§Ã£o de por que "
+        "ESSE cargo especÃ­fico combina com ela, conectando um requisito tÃ­pico desse cargo a um fato pontual do "
+        "currÃ­culo (ex.: 'Esse cargo geralmente pede experiÃªncia com X; vocÃª jÃ¡ trabalhou com X em Y'). Cada reason "
+        "deve ser diferente das outras â€” nunca repita o mesmo texto de resumo geral para cargos diferentes. Nunca "
+        "proponha um cargo que exigiria a pessoa parecer ter algo que ela nÃ£o tem. AlÃ©m disso, para cada cargo, "
+        "liste em possible_gaps de 0 a 3 requisitos TÃPICOS desse cargo especÃ­fico que NÃƒO aparecem no currÃ­culo "
+        "(ex.: uma certificaÃ§Ã£o, idioma ou ferramenta comum nesse tipo de vaga que o currÃ­culo nÃ£o menciona) â€” "
+        "nunca declare como fato que a pessoa nÃ£o tem essa competÃªncia, apenas que o currÃ­culo nÃ£o confirma. Retorne "
+        'um objeto JSON no formato {"career_suggestions": [{"role": str, "reason": str, "possible_gaps": '
+        '[{"label": str, "reason": str}]}]}.',
         json.dumps(proposal, ensure_ascii=False),
     )
     suggestions = parsed.get("career_suggestions", [])

@@ -36,3 +36,7 @@ perfil funcionando, antes de qualquer worker depender disso.
   [ADR 0006](../adr/0006-sqlmodel-alembic-camada-de-dados.md).
 - A validação dos currículos reais de Kauan e Bianca pertence ao Loop 2 e
   permanece como pré-requisito externo do onboarding, não da camada de dados.
+- Observação para a macrofase SaaS: SQLite cumpriu o papel do MVP local, mas a
+  evolução para produto hospedado passa a ser tratada na
+  [Fase 12](12-saas-low-ticket.md), com PostgreSQL e isolamento por conta como
+  nova linha de trabalho.

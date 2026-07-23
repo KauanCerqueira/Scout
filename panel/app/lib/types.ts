@@ -5,6 +5,7 @@ export type ProfileSettings = { profile_id: string; application_mode: string; sc
 export type Review = { id: string; reason: string; status: string; created_at: string };
 export type Audit = { id: string; event_type: string; occurred_at: string; payload: Record<string, unknown> };
 export type Platform = { id: string; platform: string; discovery_enabled: boolean; submission_enabled: boolean; account_configured: boolean; automation_block_reason: string | null };
+export type SourceHealth = { platform: string; active: boolean; disabled_reason: string | null };
 export type ProposedGap = { id: string; label: string; reason?: string };
 export type Evidence = { source?: string; title?: string; url?: string; min_brl?: number; max_brl?: number; origin?: string };
 export type SalaryResearch = { origin?: string; evidence?: Evidence[]; suggested_min_brl?: number | null; suggested_max_brl?: number | null; manual_salary_required?: boolean; unverified?: boolean; message?: string };
@@ -20,7 +21,13 @@ export type Wizard = {
   salary_research: SalaryResearch;
   last_error?: string | null;
 };
-export type Evaluation = { id: string; score: number | null; decision: string; reason: string | null };
+export type Evaluation = {
+  id: string;
+  score: number | null;
+  decision: string;
+  reason: string | null;
+  breakdown: Record<string, unknown>;
+};
 export type Materials = { resume: { id: string }; answers: { question: string; answer: string }[] };
 
 export type Notice = { kind: "info" | "success" | "warning" | "error"; text: string };

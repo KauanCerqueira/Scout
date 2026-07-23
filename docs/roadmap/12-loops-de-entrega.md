@@ -87,3 +87,28 @@ Objetivo: adicionar alertas e digest ao Telegram quando token e `chat_id`
 estiverem disponíveis.
 
 Roadmap: [09-bot-telegram.md](09-bot-telegram.md).
+
+## Loop 8 — Base SaaS low ticket
+
+Status: **Não iniciado**
+
+Objetivo: preparar o Scout para sair do modo local e virar produto hospedado,
+com autenticação, isolamento por conta e base comercial simples.
+
+Roadmap: [12-saas-low-ticket.md](12-saas-low-ticket.md).
+
+Saída: ADR de transição aprovado; modelo de conta definido; plano técnico de
+auth, PostgreSQL, billing, credenciais seguras e observabilidade fechado.
+
+## Loop 9 — Implementação SaaS inicial
+
+Status: **Não iniciado**
+
+Objetivo: executar a primeira versão do Scout SaaS low ticket sem expor dados
+entre contas e sem perder os guardrails do produto.
+
+Roadmaps: [12-saas-low-ticket.md](12-saas-low-ticket.md), [07](07-api.md),
+[08](08-painel-web.md), [01](01-camada-de-dados.md).
+
+Saída: login funcional, painel protegido, PostgreSQL ativo, isolamento por
+conta validado, billing inicial configurado e trilha operacional mínima em pé.

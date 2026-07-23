@@ -52,6 +52,8 @@ from .core.evaluation_service import evaluate_job, generate_materials, get_resum
 from .core.onboarding import (
     confirm_session,
     create_session,
+    delete_profile,
+    discard_session,
     get_session_or_404,
     list_sessions,
     research_salary,
@@ -91,7 +93,7 @@ app.add_middleware(
         "http://127.0.0.1:3001",
     ],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
 
@@ -186,6 +188,11 @@ def read_onboarding(profile_id: str, onboarding_id: str, session: Session = Depe
     return get_session_or_404(session, profile_id, onboarding_id)
 
 
+@app.delete("/profiles/{profile_id}/onboarding/{onboarding_id}", status_code=204)
+def delete_onboarding(profile_id: str, onboarding_id: str, session: Session = Depends(get_session)) -> None:
+    discard_session(session, profile_id, onboarding_id)
+
+
 @app.get("/profiles/{profile_id}/onboarding", response_model=list[OnboardingSessionRead])
 def read_onboarding_sessions(profile_id: str, session: Session = Depends(get_session)) -> list[OnboardingSessionRead]:
     return list_sessions(session, profile_id)
@@ -224,6 +231,11 @@ def read_profiles(session: Session = Depends(get_session)) -> list[ProfileRead]:
 @app.get("/profiles/{profile_id}", response_model=ProfileRead)
 def read_profile(profile_id: str, session: Session = Depends(get_session)) -> ProfileRead:
     return get_profile(session, profile_id)
+
+
+@app.delete("/profiles/{profile_id}", status_code=204)
+def delete_profile_route(profile_id: str, session: Session = Depends(get_session)) -> None:
+    delete_profile(session, profile_id)
 
 
 @app.get("/profiles/{profile_id}/versions", response_model=list[ProfileVersionRead])

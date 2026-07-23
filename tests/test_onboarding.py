@@ -11,7 +11,9 @@ def _docx_bytes() -> bytes:
     return content.getvalue()
 
 
-def test_onboarding_requires_notice_and_confirmation_before_activation(client) -> None:
+def test_onboarding_requires_notice_and_confirmation_before_activation(client, monkeypatch) -> None:
+    monkeypatch.setattr("backend.app.core.onboarding.external_salary_research", lambda _role, _location: {"origin": "insuficiente", "evidence": [], "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True})
+    monkeypatch.setattr("backend.app.core.onboarding.estimate_salary_unverified", lambda _role, _location: (_ for _ in ()).throw(ValueError("AI indisponivel no teste")))
     without_notice = client.post(
         "/profiles/onboarding",
         json={"label": "Kauan", "profession": "Desenvolvimento", "external_processing_notice_shown": False},
@@ -92,6 +94,7 @@ def test_suggested_gaps_require_individual_decisions_and_matching_confirmation(c
             "manual_salary_required": True,
         },
     )
+    monkeypatch.setattr("backend.app.core.onboarding.estimate_salary_unverified", lambda _role, _location: (_ for _ in ()).throw(ValueError("AI indisponivel no teste")))
 
     wizard = client.post(
         "/profiles/onboarding",
@@ -168,6 +171,40 @@ def test_resume_upload_extracts_name_and_profession(client, monkeypatch) -> None
     assert uploaded["extracted_proposal"]["profession_headline"] == "Assistente JurÃ­dica"
 
 
+def test_salary_research_falls_back_to_unverified_ai_estimate(client, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.extract_resume_proposal",
+        lambda _text: {"attributes": {}, "target_roles_suggested": ["Assistente JurÃ­dica"], "locations_suggested": ["Brasil"], "proposed_gaps": []},
+    )
+    monkeypatch.setattr("backend.app.core.onboarding.generate_profile_questions", lambda _proposal: [])
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.external_salary_research",
+        lambda _role, _location: {"origin": "insuficiente", "evidence": [], "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True},
+    )
+    monkeypatch.setattr(
+        "backend.app.core.onboarding.estimate_salary_unverified",
+        lambda _role, _location: {"origin": "estimativa_ia", "evidence": [], "manual_salary_required": False, "unverified": True, "suggested_min_brl": 3000, "suggested_max_brl": 5000},
+    )
+
+    wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
+    profile_id, onboarding_id = wizard["profile_id"], wizard["id"]
+    client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/resume",
+        files={"file": ("cv.docx", _docx_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    researched = client.post(
+        f"/profiles/{profile_id}/onboarding/{onboarding_id}/salary-research",
+        json={"target_role": "Assistente JurÃ­dica"},
+    ).json()
+
+    sr = researched["salary_research"]
+    assert sr["origin"] == "estimativa_ia"
+    assert sr["unverified"] is True
+    assert sr["manual_salary_required"] is False
+    assert sr["suggested_min_brl"] == 3000
+    assert sr["suggested_max_brl"] == 5000
+
+
 def test_career_suggestions_are_grounded_and_cached(client, monkeypatch) -> None:
     call_count = {"suggest": 0}
 
@@ -193,6 +230,7 @@ def test_career_suggestions_are_grounded_and_cached(client, monkeypatch) -> None
         "backend.app.core.onboarding.external_salary_research",
         lambda _role, _location: {"origin": "insuficiente", "evidence": [], "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True},
     )
+    monkeypatch.setattr("backend.app.core.onboarding.estimate_salary_unverified", lambda _role, _location: (_ for _ in ()).throw(ValueError("AI indisponivel no teste")))
 
     wizard = client.post("/profiles/onboarding", json={"external_processing_notice_shown": True}).json()
     profile_id, onboarding_id = wizard["profile_id"], wizard["id"]

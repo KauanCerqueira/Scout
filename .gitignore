@@ -8,3 +8,4 @@ scout.db-wal
 panel/.next/
 panel/node_modules/
 .env
+.impeccable/hook.cache.json

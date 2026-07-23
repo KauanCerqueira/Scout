@@ -94,6 +94,31 @@ def test_salary_research_treats_subdomains_as_one_source(monkeypatch) -> None:
     assert result["manual_salary_required"] is True
 
 
+def test_estimate_salary_unverified_marks_result_as_unverified(monkeypatch) -> None:
+    monkeypatch.setattr(external_ai, "_secret", lambda _service: "fixture-key")
+    monkeypatch.setattr(external_ai, "_deepseek_json", lambda _system, _user: {"suggested_min_brl": 5000, "suggested_max_brl": 8000})
+
+    result = external_ai.estimate_salary_unverified("Desenvolvedor Python", "Brasil")
+
+    assert result["origin"] == "estimativa_ia"
+    assert result["unverified"] is True
+    assert result["manual_salary_required"] is False
+    assert result["suggested_min_brl"] == 5000
+    assert result["suggested_max_brl"] == 8000
+    assert result["evidence"] == []
+
+
+def test_estimate_salary_unverified_rejects_malformed_numbers(monkeypatch) -> None:
+    monkeypatch.setattr(external_ai, "_secret", lambda _service: "fixture-key")
+    monkeypatch.setattr(external_ai, "_deepseek_json", lambda _system, _user: {"suggested_min_brl": 9000, "suggested_max_brl": 5000})
+
+    try:
+        external_ai.estimate_salary_unverified("Desenvolvedor Python", "Brasil")
+        assert False, "deveria ter levantado ValueError para min > max"
+    except ValueError:
+        pass
+
+
 def test_suggest_career_paths_returns_deepseek_suggestions(monkeypatch) -> None:
     monkeypatch.setattr(external_ai, "_secret", lambda _service: "fixture-key")
     monkeypatch.setattr(

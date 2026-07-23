@@ -190,10 +190,11 @@ introduced, including for data or numerals.
 
 Sidebar (280px, fixed) + main content, the proven Operate pattern: profile
 switcher and onboarding wizard live in the sidebar; everything scoped to the
-active profile lives in the main column. A status strip pinned to the top of the
-main column shows kill switch state, remaining daily submissions, and pending
-review count before any other content — the "is everything OK" answer arrives
-before detail. Content sections stack in a single column at 720–880px measure;
+active profile lives in the main column. A status strip pinned to the top of
+the main column shows kill switch state, application mode, remaining daily
+submissions, and pending review count before any other content — the "is
+everything OK" answer arrives before detail, on every screen including the
+onboarding wizard. Content sections stack in a single column at 720–880px measure;
 data-dense areas (audit log, platform grid) may run wider. Below 760px the sidebar
 collapses above the content.
 
@@ -262,21 +263,47 @@ Borders are 1px solid, never doubled or dashed.
   with signal text, 6px radius; hover gets a subtler surface background shift.
 
 ### Status Strip (Signature Component)
-Three compact stat cells (kill switch state, submissions remaining today,
-pending review count) laid edge-to-edge along the top of the main column,
-divided by hairline borders rather than gaps — reads as one instrument, not
-three separate cards. Each cell pairs a label (uppercase, ink-muted) with a large
-body-weight value and, where relevant, a status pill.
+Four compact stat cells (kill switch state, application mode, submissions
+remaining today, pending review count) laid edge-to-edge along the top of the
+main column, divided by hairline borders rather than gaps — reads as one
+instrument, not four separate cards. Each cell pairs a label (uppercase,
+ink-muted) with a large body-weight value and, where relevant, a status pill.
+The application-mode cell never uses amber: the mode is information, not an
+alarm — it reads as plain stat text with a caption ("você revisa cada envio" /
+"envia até o teto diário").
+
+### Feedback Region
+A single `role="status"` live region sits at the top of the main column and
+carries every asynchronous outcome — no native `alert`/`window.confirm`
+anywhere. Four semantic variants: **info** (signal-soft/signal-deep) for neutral
+outcomes, **success** (forest-soft/forest) for confirmed mutations, **warning**
+(amber-soft/amber-ink) for outcomes that need human review (unverified AI
+estimate, automation paused, automatic mode activated), and **error**
+(danger-soft/danger) for failed requests and validations. Inline field errors
+(danger text + danger input border) sit next to the offending control; the
+banner never replaces inline validation.
+
+### Confirm Dialog
+Consequential actions (kill switch, enabling platform submission, switching to
+automatic mode, approving/rejecting review items, activating a profile in
+automatic mode) use an in-system `alertdialog`: surface card with the Float
+shadow (its sanctioned use), consequence copy in plain language, cancel +
+confirm buttons, Esc/backdrop dismissal, focus moved to the confirm action.
+Destructive confirmations use the danger button.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep amber exclusive to states that need a human's attention.
-- **Do** lead every screen with the status strip before any other content.
+- **Do** keep amber exclusive to states that need a human's attention — including
+  warning feedback (unverified estimates, automation paused, automatic mode).
+- **Do** lead every screen with the status strip before any other content —
+  including the onboarding wizard.
 - **Do** use hairline borders and the surface ladder for hierarchy instead of
   shadows.
 - **Do** use weight 510 for labels and emphasis instead of introducing bold text
   everywhere.
+- **Do** give every consequential action an in-system confirm with consequence
+  copy; never `window.confirm` or native `alert`.
 
 ### Don't:
 - **Don't** default to a dark near-black canvas — paper is the default ground.
@@ -284,3 +311,7 @@ body-weight value and, where relevant, a status pill.
   it for status.
 - **Don't** add a shadow to a card or panel at rest.
 - **Don't** introduce a second typeface for data, numerals, or emphasis.
+- **Don't** surface raw backend vocabulary (`event_type`, decision codes,
+  "Discovery/Submission") in the UI — interface copy is always plain pt-BR.
+- **Don't** use placeholder-only fields in forms; every input gets a persistent
+  visible label.

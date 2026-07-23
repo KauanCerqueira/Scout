@@ -11,12 +11,17 @@ import httpx
 from docx import Document
 from fastapi import HTTPException, status
 from pypdf import PdfReader
-from sqlmodel import Session, select
+from sqlmodel import Session, col, delete, select
 
 from .models import (
+    Application,
     ApplicationMode,
     AuditLog,
+    Evaluation,
+    EvaluationAlias,
+    GeneratedResume,
     Job,
+    ManualReviewItem,
     OnboardingSession,
     OnboardingStage,
     Profile,
@@ -25,6 +30,8 @@ from .models import (
     ProfileStatus,
     ProfileVersion,
     ResumeUpload,
+    ScreeningAnswerDraft,
+    SubmissionAttempt,
 )
 from .schemas import (
     OnboardingAnswerUpdate,
@@ -36,6 +43,7 @@ from .services import get_profile_or_404
 from .constants import SUPPORTED_PLATFORMS
 from .external_ai import (
     ExternalAIUnavailable,
+    estimate_salary_unverified,
     external_salary_research,
     extract_resume_proposal,
     generate_profile_questions,
@@ -96,6 +104,42 @@ def list_sessions(session: Session, profile_id: str) -> list[dict]:
         .order_by(OnboardingSession.updated_at.desc())
     ).all()
     return [_read(wizard) for wizard in wizards]
+
+
+def discard_session(session: Session, profile_id: str, onboarding_id: str) -> None:
+    """Descarta um rascunho de onboarding e apaga o perfil em preparação inteiro.
+
+    O perfil criado pelo onboarding é um placeholder até a confirmação; por isso
+    descartar o rascunho remove todas as linhas ligadas a ele, em cascata e na
+    ordem dos FKs. Perfis ativos nunca passam por aqui.
+    """
+    wizard = get_session_or_404(session, profile_id, onboarding_id)
+    if wizard.stage == OnboardingStage.CONFIRMED:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Este onboarding já foi confirmado e não pode ser descartado")
+    profile = get_profile_or_404(session, profile_id)
+    if profile.status != ProfileStatus.DRAFT:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Somente perfis em preparação podem ser descartados")
+    onboarding_ids = [row.id for row in session.exec(select(OnboardingSession).where(OnboardingSession.profile_id == profile_id)).all()]
+    evaluation_ids = [row.id for row in session.exec(select(Evaluation).where(Evaluation.profile_id == profile_id)).all()]
+    application_ids = [row.id for row in session.exec(select(Application).where(Application.profile_id == profile_id)).all()]
+    if application_ids:
+        session.exec(delete(SubmissionAttempt).where(col(SubmissionAttempt.application_id).in_(application_ids)))
+    session.exec(delete(Application).where(Application.profile_id == profile_id))
+    if evaluation_ids:
+        session.exec(delete(EvaluationAlias).where(col(EvaluationAlias.evaluation_id).in_(evaluation_ids)))
+        session.exec(delete(ScreeningAnswerDraft).where(col(ScreeningAnswerDraft.evaluation_id).in_(evaluation_ids)))
+        session.exec(delete(GeneratedResume).where(col(GeneratedResume.evaluation_id).in_(evaluation_ids)))
+    session.exec(delete(Evaluation).where(Evaluation.profile_id == profile_id))
+    session.exec(delete(ManualReviewItem).where(ManualReviewItem.profile_id == profile_id))
+    session.exec(delete(AuditLog).where(AuditLog.profile_id == profile_id))
+    session.exec(delete(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == profile_id))
+    if onboarding_ids:
+        session.exec(delete(ResumeUpload).where(col(ResumeUpload.session_id).in_(onboarding_ids)))
+    session.exec(delete(OnboardingSession).where(OnboardingSession.profile_id == profile_id))
+    session.exec(delete(ProfileSettings).where(ProfileSettings.profile_id == profile_id))
+    session.exec(delete(ProfileVersion).where(ProfileVersion.profile_id == profile_id))
+    session.delete(profile)
+    session.commit()
 
 
 def extract_resume_text(filename: str, media_type: str, content: bytes) -> str:
@@ -194,9 +238,19 @@ def _salary_for_role(session: Session, target_role: str, location: str | None) -
         maximums = [item["max_brl"] for item in evidence if item["max_brl"] is not None]
         return {"origin": "historico_scout", "evidence": evidence, "suggested_min_brl": min(minimums), "suggested_max_brl": max(maximums), "manual_salary_required": False}
     try:
-        return external_salary_research(target_role, location)
+        result = external_salary_research(target_role, location)
     except (ExternalAIUnavailable, httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError):
-        return {"origin": "insuficiente", "evidence": evidence, "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True, "message": "EvidÃªncia insuficiente. Configure Tavily e DeepSeek, ou informe a faixa manualmente."}
+        result = {"origin": "insuficiente", "evidence": evidence, "suggested_min_brl": None, "suggested_max_brl": None, "manual_salary_required": True}
+    if not result.get("manual_salary_required"):
+        return result
+    # Terceira camada: nem histÃ³rico nem busca com fonte sustentaram uma faixa.
+    # A IA estima sem busca, mas a resposta vem marcada unverified=True para a
+    # interface nunca confundir com um nÃºmero fundamentado em evidÃªncia real.
+    try:
+        return estimate_salary_unverified(target_role, location)
+    except (ExternalAIUnavailable, httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError):
+        result["message"] = "EvidÃªncia insuficiente e estimativa da IA indisponÃ­vel. Configure DeepSeek ou informe a faixa manualmente."
+        return result
 
 
 def research_salary(session: Session, profile_id: str, onboarding_id: str, data: SalaryResearchRequest) -> dict:
@@ -233,39 +287,4 @@ def suggest_careers(session: Session, profile_id: str, onboarding_id: str) -> di
 
 def confirm_session(session: Session, profile_id: str, onboarding_id: str, data: OnboardingConfirm) -> dict:
     wizard = get_session_or_404(session, profile_id, onboarding_id)
-    if wizard.stage == OnboardingStage.CONFIRMED:
-        return _read(wizard)
-    if wizard.stage != OnboardingStage.READY:
-        raise HTTPException(status_code=409, detail="Conclua a pesquisa salarial ou o fallback manual antes de ativar")
-    if not wizard.answers.get("gaps_confirmation_complete"):
-        raise HTTPException(status_code=409, detail="Confirme explicitamente os gaps conhecidos antes de ativar o perfil")
-    if set(data.confirmed_gap_ids) != set(wizard.answers.get("confirmed_gap_ids", [])):
-        raise HTTPException(status_code=409, detail="Os gaps confirmados diferem das respostas salvas")
-    profile = get_profile_or_404(session, profile_id)
-    current = session.get(ProfileVersion, profile.current_version_id)
-    if current is None:
-        raise HTTPException(status_code=500, detail="Perfil sem versÃ£o atual")
-    proposed = wizard.extracted_proposal.get("proposed_gaps", [])
-    proposed_by_id = {gap.get("id"): gap.get("label") for gap in proposed}
-    known_gaps = list(dict.fromkeys([proposed_by_id[gap_id] for gap_id in data.confirmed_gap_ids if proposed_by_id.get(gap_id)] + list(wizard.answers.get("known_gaps", []))))
-    version = ProfileVersion(profile_id=profile.id, number=current.number + 1, label=data.label, profession=data.profession, target_roles=data.target_roles, locations=data.locations, work_models=data.work_models, known_gaps=known_gaps, salary_min_brl=data.salary_min_brl, salary_max_brl=data.salary_max_brl, attributes=data.attributes, confirmed_at=datetime.now(UTC))
-    settings = session.get(ProfileSettings, profile.id)
-    if settings is None:
-        raise HTTPException(status_code=500, detail="ConfiguraÃ§Ã£o do perfil ausente")
-    settings.application_mode = data.application_mode
-    profile.status = ProfileStatus.ACTIVE
-    profile.current_version_id = version.id
-    profile.updated_at = datetime.now(UTC)
-    wizard.stage = OnboardingStage.CONFIRMED
-    wizard.updated_at = datetime.now(UTC)
-    platform_configs = [
-        ProfilePlatformConfig(profile_id=profile.id, platform=platform)
-        for platform in SUPPORTED_PLATFORMS
-        if session.exec(select(ProfilePlatformConfig).where(ProfilePlatformConfig.profile_id == profile.id, ProfilePlatformConfig.platform == platform)).first() is None
-    ]
-    session.add_all([version, settings, profile])
-    session.flush()  # garante version persistida antes do FK do AuditLog
-    session.add_all([wizard, *platform_configs, AuditLog(profile_id=profile.id, profile_version_id=version.id, event_type="onboarding_confirmado", payload={"onboarding_session_id": wizard.id})])
-    session.commit()
-    session.refresh(wizard)
-    return _read(wizard)
+    if wizard.stage == OnboardingStage.CONFIRME

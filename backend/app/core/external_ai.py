@@ -62,7 +62,13 @@ def suggest_career_paths(proposal: dict) -> list[dict]:
 
 def generate_profile_questions(proposal: dict) -> list[dict]:
     parsed = _deepseek_json(
-        "Gere perguntas objetivas em portuguÃªs para confirmar cargos, localidades, modelo de trabalho, faixa salarial e gaps. Retorne um objeto JSON no formato {questions:[{id,prompt,required}]} e nunca declare um gap como fato.",
+        "Gere perguntas objetivas em portuguÃªs sobre o que NÃƒO pode ser respondido pelos campos jÃ¡ existentes no "
+        "wizard. NÃƒO pergunte cargos-alvo, localidade/cidade, modelo de trabalho (presencial/hÃ­brido/remoto) nem "
+        "faixa salarial pretendida â€” essas quatro coisas jÃ¡ tÃªm campo prÃ³prio em outra etapa do wizard e perguntar de "
+        "novo Ã© duplicado. Pergunte somente sobre fatos ausentes no currÃ­culo (attributes/missing_fields) ou "
+        "experiÃªncia especÃ­fica que precisa de confirmaÃ§Ã£o humana antes de virar um gap. Se nada mais precisar ser "
+        "perguntado, retorne uma lista vazia. Retorne um objeto JSON no formato {questions:[{id,prompt,required}]} e "
+        "nunca declare um gap como fato.",
         json.dumps(proposal, ensure_ascii=False),
     )
     questions = parsed.get("questions", [])
@@ -135,3 +141,27 @@ def external_salary_research(target_role: str, location: str | None) -> dict:
         safe_item["salary_excerpts"] = [excerpt for _amount, excerpt in _brl_observations(item["content"])]
         safe_evidence.append(safe_item)
     return {"origin": "busca_externa", "evidence": safe_evidence, "manual_salary_required": False, "suggested_min_brl": minimum, "suggested_max_brl": maximum, "citations": citations}
+
+
+def estimate_salary_unverified(target_role: str, location: str | None) -> dict:
+    """Ultimo recurso quando nem o historico do Scout nem a busca com Tavily
+    sustentam uma faixa com evidencia real. O DeepSeek estima a partir do
+    proprio conhecimento (sem busca), e o resultado e marcado unverified=True
+    para a interface nunca confundi-lo com uma faixa fundamentada em fonte."""
+    result = _deepseek_json(
+        "Estime uma faixa salarial mensal em BRL, tipica de mercado no Brasil, para o cargo e localidade informados. "
+        "Isto e um palpite sem busca, nao uma citacao de fonte real. Retorne um objeto JSON com suggested_min_brl e "
+        "suggested_max_brl (inteiros).",
+        json.dumps({"target_role": target_role, "location": location}, ensure_ascii=False),
+    )
+    minimum, maximum = result.get("suggested_min_brl"), result.get("suggested_max_brl")
+    if not (isinstance(minimum, int) and isinstance(maximum, int) and 0 <= minimum <= maximum):
+        raise ValueError("Estimativa invÃ¡lida")
+    return {
+        "origin": "estimativa_ia",
+        "evidence": [],
+        "manual_salary_required": False,
+        "unverified": True,
+        "suggested_min_brl": minimum,
+        "suggested_max_brl": maximum,
+    }

@@ -2,46 +2,28 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Image from "next/image";
-
-const api = process.env.NEXT_PUBLIC_SCOUT_API_URL ?? "http://127.0.0.1:8000";
-
-type Profile = { id: string; label: string; profession: string; status: string; current_version_id: string | null; version_number: number };
-type ProfileVersion = { id: string; profile_id: string; number: number; label: string; profession: string; target_roles: string[]; locations: string[]; work_models: string[]; known_gaps: string[]; salary_min_brl: number | null; salary_max_brl: number | null; attributes: Record<string, unknown>; confirmed_at: string | null; created_at: string };
-type Safety = { kill_switch_enabled: boolean; daily_submission_limit: number; automatic_submissions_today: number; remaining_submissions_today: number };
-type Review = { id: string; reason: string; status: string; created_at: string };
-type Audit = { id: string; event_type: string; occurred_at: string; payload: Record<string, unknown> };
-type Platform = { id: string; platform: string; discovery_enabled: boolean; submission_enabled: boolean; account_configured: boolean; automation_block_reason: string | null };
-type ProposedGap = { id: string; label: string; reason?: string };
-type Evidence = { source?: string; title?: string; url?: string; min_brl?: number; max_brl?: number; origin?: string };
-type SalaryResearch = { origin?: string; evidence?: Evidence[]; suggested_min_brl?: number | null; suggested_max_brl?: number | null; manual_salary_required?: boolean; message?: string };
-type CareerSuggestion = { role: string; reason?: string; salary_research?: SalaryResearch };
-type Wizard = {
-  id: string;
-  profile_id: string;
-  stage: string;
-  extracted_proposal: { source?: string; full_name?: string | null; profession_headline?: string | null; attributes?: Record<string, unknown>; target_roles_suggested?: unknown; locations_suggested?: unknown; proposed_gaps?: ProposedGap[]; missing_fields?: unknown; career_suggestions?: CareerSuggestion[] };
-  questions: { id?: string; prompt?: string; required?: boolean }[];
-  answers: Record<string, unknown>;
-  salary_research: SalaryResearch;
-  last_error?: string | null;
-};
-type Evaluation = { id: string; score: number | null; decision: string; reason: string | null };
-type Materials = { resume: { id: string }; answers: { question: string; answer: string }[] };
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const isForm = init?.body instanceof FormData;
-  const response = await fetch(`${api}${path}`, { ...init, headers: isForm ? init?.headers : { "Content-Type": "application/json", ...init?.headers } });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail ?? "Não foi possível comunicar com a API local.");
-  }
-  return response.json() as Promise<T>;
-}
+import { api, request } from "./lib/api";
+import type { Audit, Evaluation, Materials, Notice, Platform, PlatformField, Profile, ProfileSettings, ProfileVersion, Review, Safety, Wizard } from "./lib/types";
+import { normalizeAttributes, questionKey, split, stringList } from "./lib/format";
+import { Feedback } from "./components/Feedback";
+import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
+import { StatusStrip } from "./components/StatusStrip";
+import { Sidebar } from "./components/Sidebar";
+import { WizardPanel, type WizardForm } from "./components/Wizard";
+import { ProfileBaseCard, type ProfileForm } from "./components/ProfileBaseCard";
+import { SafetyCard } from "./components/SafetyCard";
+import { ReviewQueueCard } from "./components/ReviewQueueCard";
+import { PlatformsCard } from "./components/PlatformsCard";
+import { ManualJobCard } from "./components/ManualJobCard";
+import { AuditCard } from "./components/AuditCard";
 
 export default function Home() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedId, setSelectedId] = useState("");
+  const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState("");
   const [safety, setSafety] = useState<Safety | null>(null);
+  const [settings, setSettings] = useState<ProfileSettings | null>(null);
   const [dailyLimit, setDailyLimit] = useState("10");
   const [reviews, setReviews] = useState<Review[]>([]);
   const [audit, setAudit] = useState<Audit[]>([]);
@@ -71,15 +53,27 @@ export default function Home() {
   const [applicationMode, setApplicationMode] = useState("manual");
   const [knownGaps, setKnownGaps] = useState("");
   const [gapDecisions, setGapDecisions] = useState<Record<string, "confirmado" | "rejeitado">>({});
+  const [questionAnswers, setQuestionAnswers] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(false);
+  const [suggestingCareers, setSuggestingCareers] = useState(false);
+  const [researchingSalary, setResearchingSalary] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [modePending, setModePending] = useState(false);
+  const [platformPending, setPlatformPending] = useState<string | null>(null);
   const [jobTitle, setJobTitle] = useState("");
   const [jobText, setJobText] = useState("");
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [materials, setMaterials] = useState<Materials | null>(null);
-  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [reviewError, setReviewError] = useState("");
+  const [dialog, setDialog] = useState<ConfirmRequest | null>(null);
 
-  const split = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
-  const stringList = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   const proposedGaps = wizard?.extracted_proposal.proposed_gaps ?? [];
+  const notify = (kind: Notice["kind"], text: string) => setNotice({ kind, text });
+  const askConfirm = (config: ConfirmRequest) => setDialog(config);
 
   async function loadProfiles(preferred?: string) {
     const data = await request<Profile[]>("/profiles");
@@ -90,17 +84,21 @@ export default function Home() {
 
   async function loadProfileData(profileId: string) {
     if (!profileId) return;
-    const [nextSafety, nextReviews, nextAudit, nextPlatforms, nextVersions, nextWizards] = await Promise.all([
+    setEvaluation(null);
+    setMaterials(null);
+    setReviewError("");
+    const [nextSafety, nextReviews, nextAudit, nextPlatforms, nextVersions, nextWizards, nextSettings] = await Promise.all([
       request<Safety>(`/profiles/${profileId}/safety`),
       request<Review[]>(`/profiles/${profileId}/manual-review`),
       request<Audit[]>(`/profiles/${profileId}/audit-logs`),
       request<Platform[]>(`/profiles/${profileId}/platforms`),
       request<ProfileVersion[]>(`/profiles/${profileId}/versions`),
       request<Wizard[]>(`/profiles/${profileId}/onboarding`),
+      request<ProfileSettings>(`/profiles/${profileId}/settings`).catch(() => null),
     ]);
     const profile = profiles.find((item) => item.id === profileId);
     const activeVersion = nextVersions.find((version) => version.id === profile?.current_version_id) ?? nextVersions[0] ?? null;
-    setSafety(nextSafety); setDailyLimit(String(nextSafety.daily_submission_limit)); setReviews(nextReviews); setAudit(nextAudit); setPlatforms(nextPlatforms); setVersions(nextVersions); setCurrentVersion(activeVersion);
+    setSafety(nextSafety); setSettings(nextSettings); setDailyLimit(String(nextSafety.daily_submission_limit)); setReviews(nextReviews); setAudit(nextAudit); setPlatforms(nextPlatforms); setVersions(nextVersions); setCurrentVersion(activeVersion);
     if (activeVersion) {
       setEditLabel(activeVersion.label); setEditProfession(activeVersion.profession); setEditRoles(activeVersion.target_roles.join(", ")); setEditLocations(activeVersion.locations.join(", ")); setEditWorkModels(activeVersion.work_models.join(", ")); setEditGaps(activeVersion.known_gaps.join(", ")); setEditSalaryMin(activeVersion.salary_min_brl === null ? "" : String(activeVersion.salary_min_brl)); setEditSalaryMax(activeVersion.salary_max_brl === null ? "" : String(activeVersion.salary_max_brl));
     }
@@ -122,27 +120,66 @@ export default function Home() {
     }
   }
 
+  function selectProfile(id: string) {
+    setSelectedId(id);
+    setNotice(null);
+    setEvaluation(null);
+    setMaterials(null);
+  }
+
+  async function boot() {
+    setBooting(true); setBootError("");
+    try { await loadProfiles(); }
+    catch (error) { setBootError((error as Error).message); }
+    finally { setBooting(false); }
+  }
+
+  useEffect(() => { boot(); }, []);
+  useEffect(() => { if (selectedId) { window.localStorage.setItem("scout.activeProfile", selectedId); loadProfileData(selectedId).catch((error) => notify("error", error.message)); } }, [selectedId]);
+
   async function filterAudit(event: FormEvent) {
     event.preventDefault();
     if (!selectedId) return;
-    const params = new URLSearchParams();
-    if (auditFrom) params.set("date_from", new Date(`${auditFrom}T00:00:00`).toISOString());
-    if (auditTo) params.set("date_to", new Date(`${auditTo}T23:59:59.999`).toISOString());
-    if (auditPlatform) params.set("platform", auditPlatform);
-    setAudit(await request<Audit[]>(`/profiles/${selectedId}/audit-logs?${params.toString()}`));
+    try {
+      const params = new URLSearchParams();
+      if (auditFrom) params.set("date_from", new Date(`${auditFrom}T00:00:00`).toISOString());
+      if (auditTo) params.set("date_to", new Date(`${auditTo}T23:59:59.999`).toISOString());
+      if (auditPlatform) params.set("platform", auditPlatform);
+      setAudit(await request<Audit[]>(`/profiles/${selectedId}/audit-logs?${params.toString()}`));
+    } catch (error) { notify("error", (error as Error).message); }
   }
+
+  async function clearAuditFilters() {
+    setAuditFrom(""); setAuditTo(""); setAuditPlatform("");
+    if (!selectedId) return;
+    try { setAudit(await request<Audit[]>(`/profiles/${selectedId}/audit-logs`)); }
+    catch (error) { notify("error", (error as Error).message); }
+  }
+
+  const profileForm: ProfileForm = { editLabel, editProfession, editRoles, editLocations, editWorkModels, editGaps, editSalaryMin, editSalaryMax };
+  const updateProfileForm = (field: keyof ProfileForm, value: string) => {
+    const setters: Record<keyof ProfileForm, (v: string) => void> = { editLabel: setEditLabel, editProfession: setEditProfession, editRoles: setEditRoles, editLocations: setEditLocations, editWorkModels: setEditWorkModels, editGaps: setEditGaps, editSalaryMin: setEditSalaryMin, editSalaryMax: setEditSalaryMax };
+    setters[field](value);
+  };
+
+  const wizardForm: WizardForm = { label, profession, roles, locations, workModels, knownGaps, salaryMin, salaryMax, applicationMode };
+  const updateWizardForm = (field: keyof WizardForm, value: string) => {
+    const setters: Record<keyof WizardForm, (v: string) => void> = { label: setLabel, profession: setProfession, roles: setRoles, locations: setLocations, workModels: setWorkModels, knownGaps: setKnownGaps, salaryMin: setSalaryMin, salaryMax: setSalaryMax, applicationMode: setApplicationMode };
+    setters[field](value);
+  };
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
     if (!selectedId || !currentVersion) return;
+    if (editSalaryMin !== "" && editSalaryMax !== "" && Number(editSalaryMin) > Number(editSalaryMax)) return;
+    setSavingProfile(true);
     try {
       await request<Profile>(`/profiles/${selectedId}`, { method: "PUT", body: JSON.stringify({ label: editLabel, profession: editProfession, target_roles: split(editRoles), locations: split(editLocations), work_models: split(editWorkModels), known_gaps: split(editGaps), salary_min_brl: editSalaryMin === "" ? null : Number(editSalaryMin), salary_max_brl: editSalaryMax === "" ? null : Number(editSalaryMax), attributes: currentVersion.attributes }) });
-      await loadProfiles(selectedId); await loadProfileData(selectedId); setMessage("Nova versão do perfil salva; o histórico anterior foi preservado.");
-    } catch (error) { setMessage((error as Error).message); }
+      await loadProfiles(selectedId); await loadProfileData(selectedId);
+      notify("success", "Nova versão do perfil salva; o histórico anterior foi preservado.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setSavingProfile(false); }
   }
-
-  useEffect(() => { loadProfiles().catch((error) => setMessage(error.message)); }, []);
-  useEffect(() => { if (selectedId) { window.localStorage.setItem("scout.activeProfile", selectedId); loadProfileData(selectedId).catch((error) => setMessage(error.message)); } }, [selectedId]);
 
   async function processResumeUpload(target: Wizard, file: File) {
     const form = new FormData(); form.append("file", file);
@@ -155,13 +192,16 @@ export default function Home() {
     if (suggestedRoles.length) setRoles(suggestedRoles.join(", "));
     if (suggestedLocations.length) setLocations(suggestedLocations.join(", "));
     setGapDecisions({});
+    setQuestionAnswers({});
+    setReviewError("");
     setResumeFile(null);
-    setMessage("Currículo extraído. Confirme nome e profissão, decida cada gap e veja os cargos sugeridos antes da pesquisa salarial.");
+    notify("success", "Currículo extraído. Confirme nome e profissão, decida cada gap e veja os cargos sugeridos antes da pesquisa salarial.");
   }
 
   async function sendResume(event: FormEvent) {
     event.preventDefault();
     if (!resumeFile) return;
+    setUploading(true);
     try {
       if (wizard && wizard.stage === "upload") {
         await processResumeUpload(wizard, resumeFile);
@@ -170,14 +210,18 @@ export default function Home() {
       const created = await request<Wizard>("/profiles/onboarding", { method: "POST", body: JSON.stringify({ external_processing_notice_shown: true }) });
       await loadProfiles(created.profile_id);
       await processResumeUpload(created, resumeFile);
-    } catch (error) { setMessage((error as Error).message); }
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setUploading(false); }
   }
 
   async function suggestCareers() {
     if (!wizard) return;
+    setSuggestingCareers(true);
     try {
       setWizard(await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/career-suggestions`, { method: "POST" }));
-    } catch (error) { setMessage((error as Error).message); }
+      notify("success", "Sugestões de cargos prontas. Use as que fizerem sentido.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setSuggestingCareers(false); }
   }
 
   function useSuggestedRole(role: string) {
@@ -185,289 +229,263 @@ export default function Home() {
     if (!current.includes(role)) setRoles([...current, role].join(", "));
   }
 
+  function handleGapDecision(gapId: string, decision: "confirmado" | "rejeitado") {
+    setReviewError("");
+    setGapDecisions((current) => ({ ...current, [gapId]: decision }));
+  }
+
+  function handleQuestionAnswer(key: string, value: string) {
+    setReviewError("");
+    setQuestionAnswers((current) => ({ ...current, [key]: value }));
+  }
+
   async function researchSalary(event: FormEvent) {
     event.preventDefault();
     if (!wizard || !roles) return;
     const undecided = proposedGaps.filter((gap) => !gapDecisions[gap.id]);
-    if (undecided.length) { setMessage("Confirme ou rejeite cada gap sugerido antes de continuar."); return; }
+    if (undecided.length) { setReviewError(`Falta decidir ${undecided.length === 1 ? "1 gap" : `${undecided.length} gaps`} — confirme ou rejeite cada um acima.`); return; }
+    const unanswered = wizard.questions.filter((question, index) => question.required && !questionAnswers[questionKey(question, index)]?.trim());
+    if (unanswered.length) { setReviewError(unanswered.length === 1 ? "Responda a pergunta obrigatória marcada com * no card “Revisão do currículo”." : `Responda as ${unanswered.length} perguntas obrigatórias marcadas com * no card “Revisão do currículo”.`); return; }
     const confirmedGapIds = proposedGaps.filter((gap) => gapDecisions[gap.id] === "confirmado").map((gap) => gap.id);
     const rejectedGapIds = proposedGaps.filter((gap) => gapDecisions[gap.id] === "rejeitado").map((gap) => gap.id);
+    setResearchingSalary(true);
     try {
-      await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/answers`, { method: "PUT", body: JSON.stringify({ answers: { target_roles: split(roles), locations: split(locations), work_models: split(workModels) }, confirmed_gap_ids: confirmedGapIds, rejected_gap_ids: rejectedGapIds, confirmed_known_gaps: split(knownGaps) }) });
+      await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/answers`, { method: "PUT", body: JSON.stringify({ answers: { target_roles: split(roles), locations: split(locations), work_models: split(workModels), ...questionAnswers }, confirmed_gap_ids: confirmedGapIds, rejected_gap_ids: rejectedGapIds, confirmed_known_gaps: split(knownGaps) }) });
       const researched = await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/salary-research`, { method: "POST", body: JSON.stringify({ target_role: split(roles)[0], location: split(locations)[0] }) });
       setWizard(researched);
       if (typeof researched.salary_research.suggested_min_brl === "number") setSalaryMin(String(researched.salary_research.suggested_min_brl));
       if (typeof researched.salary_research.suggested_max_brl === "number") setSalaryMax(String(researched.salary_research.suggested_max_brl));
-      setMessage(researched.salary_research.manual_salary_required ? "Não houve duas fontes independentes. Informe a faixa manualmente." : "Faixa pesquisada. Revise as fontes e ajuste os valores se necessário.");
-    } catch (error) { setMessage((error as Error).message); }
+      if (researched.salary_research.manual_salary_required) notify("warning", "Não houve duas fontes independentes. Informe a faixa manualmente.");
+      else if (researched.salary_research.unverified) notify("warning", "Sem fonte confiável — a IA gerou uma estimativa. Revise antes de confirmar.");
+      else notify("success", "Faixa pesquisada. Revise as fontes e ajuste os valores se necessário.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setResearchingSalary(false); }
   }
 
   async function confirmOnboarding(event: FormEvent) {
     event.preventDefault();
     if (!wizard || wizard.stage !== "pronto" || !roles || !salaryMin || !salaryMax) return;
-    const confirmedGapIds = proposedGaps.filter((gap) => gapDecisions[gap.id] === "confirmado").map((gap) => gap.id);
-    try {
-      const confirmed = await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/confirm`, { method: "POST", body: JSON.stringify({ label, profession, target_roles: split(roles), locations: split(locations), work_models: split(workModels), salary_min_brl: Number(salaryMin), salary_max_brl: Number(salaryMax), application_mode: applicationMode, confirmed_gap_ids: confirmedGapIds, attributes: wizard.extracted_proposal.attributes ?? {} }) });
-      setWizard(confirmed); await loadProfiles(confirmed.profile_id); await loadProfileData(confirmed.profile_id); setMessage("Perfil confirmado e ativado.");
-    } catch (error) { setMessage((error as Error).message); }
+    if (Number(salaryMin) > Number(salaryMax)) return;
+    if (applicationMode === "automatico") {
+      askConfirm({
+        title: "Ativar perfil em modo automático?",
+        body: "Depois de ativado, o Scout enviará candidaturas sem você revisar uma a uma, até o teto diário. Vagas com gap confirmado sempre vão para revisão. Você pode mudar o modo depois no card Safety.",
+        confirmLabel: "Ativar em modo automático",
+        action: runConfirmOnboarding,
+      });
+      return;
+    }
+    await runConfirmOnboarding();
   }
 
-  async function toggleKillSwitch() {
+  async function runConfirmOnboarding() {
+    if (!wizard) return;
+    const confirmedGapIds = proposedGaps.filter((gap) => gapDecisions[gap.id] === "confirmado").map((gap) => gap.id);
+    setConfirming(true);
+    try {
+      const confirmed = await request<Wizard>(`/profiles/${wizard.profile_id}/onboarding/${wizard.id}/confirm`, { method: "POST", body: JSON.stringify({ label, profession, target_roles: split(roles), locations: split(locations), work_models: split(workModels), salary_min_brl: Number(salaryMin), salary_max_brl: Number(salaryMax), application_mode: applicationMode, confirmed_gap_ids: confirmedGapIds, attributes: normalizeAttributes(wizard.extracted_proposal.attributes) }) });
+      setWizard(confirmed); await loadProfiles(confirmed.profile_id); await loadProfileData(confirmed.profile_id);
+      notify("success", applicationMode === "automatico" ? "Perfil confirmado e ativado em modo automático — o Scout enviará até o teto diário." : "Perfil confirmado e ativado em modo de revisão manual — você aprova cada envio.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setConfirming(false); }
+  }
+
+  function requestKillSwitchToggle() {
     if (!selectedId || !safety) return;
-    if (!window.confirm(`Confirma ${safety.kill_switch_enabled ? "retomar" : "pausar"} a automação deste perfil?`)) return;
-    setSafety(await request<Safety>(`/profiles/${selectedId}/safety/kill-switch`, { method: "PUT", body: JSON.stringify({ enabled: !safety.kill_switch_enabled }) }));
-    await loadProfileData(selectedId);
+    const pausing = !safety.kill_switch_enabled;
+    askConfirm({
+      title: pausing ? "Pausar automação?" : "Retomar automação?",
+      body: pausing
+        ? "Nenhuma candidatura será enviada enquanto a automação estiver pausada. A descoberta de vagas continua, e você pode retomar quando quiser."
+        : "O Scout volta a operar conforme o modo do perfil e o teto diário de envios.",
+      confirmLabel: pausing ? "Pausar automação" : "Retomar automação",
+      tone: pausing ? "danger" : "primary",
+      action: async () => {
+        try {
+          await request<Safety>(`/profiles/${selectedId}/safety/kill-switch`, { method: "PUT", body: JSON.stringify({ enabled: pausing }) });
+          await loadProfileData(selectedId);
+          notify(pausing ? "warning" : "success", pausing ? "Automação pausada — nenhum envio até você retomar." : "Automação retomada.");
+        } catch (error) { notify("error", (error as Error).message); }
+      },
+    });
   }
 
   async function saveDailyLimit(event: FormEvent) {
     event.preventDefault();
     const limit = Number(dailyLimit);
     if (!selectedId || !Number.isInteger(limit) || limit < 0) return;
-    await request(`/profiles/${selectedId}/safety/daily-limit`, { method: "PUT", body: JSON.stringify({ limit }) }); await loadProfileData(selectedId);
+    try {
+      await request(`/profiles/${selectedId}/safety/daily-limit`, { method: "PUT", body: JSON.stringify({ limit }) });
+      await loadProfileData(selectedId);
+      notify("success", `Teto diário atualizado para ${limit} envio${limit === 1 ? "" : "s"}.`);
+    } catch (error) { notify("error", (error as Error).message); }
   }
 
-  async function decideReview(review: Review, approved: boolean) {
-    if (!selectedId || !window.confirm(`Confirma ${approved ? "aprovar" : "rejeitar"} este item?`)) return;
-    await request(`/profiles/${selectedId}/manual-review/${review.id}/${approved ? "approve" : "reject"}`, { method: "POST" }); await loadProfileData(selectedId);
+  function requestModeChange(nextMode: string) {
+    if (!selectedId || !settings || nextMode === settings.application_mode) return;
+    if (nextMode === "automatico") {
+      askConfirm({
+        title: "Ativar modo automático?",
+        body: "O Scout passará a enviar candidaturas sem você revisar uma a uma, até o teto diário. Vagas com gap confirmado sempre vão para revisão.",
+        confirmLabel: "Ativar automático",
+        action: () => applyModeChange(nextMode),
+      });
+    } else {
+      applyModeChange(nextMode);
+    }
   }
 
-  async function updatePlatform(platform: Platform, field: "discovery_enabled" | "submission_enabled") {
+  async function applyModeChange(nextMode: string) {
     if (!selectedId) return;
-    await request(`/profiles/${selectedId}/platforms/${platform.platform}`, { method: "PATCH", body: JSON.stringify({ [field]: !platform[field] }) }); await loadProfileData(selectedId);
+    setModePending(true);
+    try {
+      await request<ProfileSettings>(`/profiles/${selectedId}/settings`, { method: "PATCH", body: JSON.stringify({ application_mode: nextMode }) });
+      await loadProfileData(selectedId);
+      notify(nextMode === "automatico" ? "warning" : "success", nextMode === "automatico" ? "Modo automático ativo — o Scout enviará sem revisão uma a uma, até o teto diário." : "Modo de revisão manual ativo — você aprova cada envio.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setModePending(false); }
+  }
+
+  function requestReviewDecision(review: Review, approved: boolean) {
+    if (!selectedId) return;
+    askConfirm({
+      title: approved ? "Aprovar este item?" : "Rejeitar este item?",
+      body: approved
+        ? "O item segue para a próxima etapa — geração de material ou envio, conforme o modo do perfil."
+        : "O item será descartado da fila e nenhuma candidatura será enviada para ele.",
+      confirmLabel: approved ? "Aprovar" : "Rejeitar",
+      tone: approved ? "primary" : "danger",
+      action: async () => {
+        try {
+          await request(`/profiles/${selectedId}/manual-review/${review.id}/${approved ? "approve" : "reject"}`, { method: "POST" });
+          await loadProfileData(selectedId);
+          notify("success", approved ? "Item aprovado — segue para a próxima etapa." : "Item rejeitado e descartado da fila.");
+        } catch (error) { notify("error", (error as Error).message); }
+      },
+    });
+  }
+
+  function requestPlatformToggle(platform: Platform, field: PlatformField) {
+    if (!selectedId) return;
+    const enabling = !platform[field];
+    if (field === "submission_enabled" && enabling) {
+      askConfirm({
+        title: `Habilitar envios na ${platform.platform}?`,
+        body: "O Scout poderá enviar candidaturas reais nesta plataforma — sempre respeitando o modo do perfil, o teto diário e o kill switch.",
+        confirmLabel: "Habilitar envios",
+        action: () => applyPlatformToggle(platform, field),
+      });
+    } else {
+      applyPlatformToggle(platform, field);
+    }
+  }
+
+  async function applyPlatformToggle(platform: Platform, field: PlatformField) {
+    if (!selectedId) return;
+    const key = `${platform.platform}:${field}`;
+    setPlatformPending(key);
+    try {
+      await request(`/profiles/${selectedId}/platforms/${platform.platform}`, { method: "PATCH", body: JSON.stringify({ [field]: !platform[field] }) });
+      await loadProfileData(selectedId);
+      notify("success", `${platform.platform}: ${field === "discovery_enabled" ? "descoberta de vagas" : "envio de candidaturas"} ${platform[field] ? "desabilitado" : "habilitado"}.`);
+    } catch (error) { notify("error", `Não foi possível atualizar ${platform.platform}. ${(error as Error).message}`); }
+    finally { setPlatformPending(null); }
   }
 
   async function evaluateManualJob(event: FormEvent) {
-    event.preventDefault(); if (!selectedId) return;
+    event.preventDefault();
+    if (!selectedId) return;
+    setEvaluating(true);
     try {
       const result = await request<Evaluation>(`/profiles/${selectedId}/evaluations`, { method: "POST", body: JSON.stringify({ job: { source: "linkedin_manual", url: `manual://linkedin/${Date.now()}`, title: jobTitle, description: jobText } }) });
-      setEvaluation(result); setMaterials(null); setMessage("Vaga avaliada. LinkedIn permanece sem automação.");
-    } catch (error) { setMessage((error as Error).message); }
+      setEvaluation(result); setMaterials(null);
+      notify("success", "Vaga avaliada. LinkedIn permanece sem automação.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setEvaluating(false); }
   }
 
   async function generateMaterials() {
     if (!selectedId || !evaluation) return;
-    try { setMaterials(await request<Materials>(`/profiles/${selectedId}/evaluations/${evaluation.id}/materials`, { method: "POST", body: JSON.stringify({ screening_questions: ["Qual sua pretensão salarial?", "Qual sua disponibilidade?"] }) })); }
-    catch (error) { setMessage((error as Error).message); }
+    setGenerating(true);
+    try {
+      setMaterials(await request<Materials>(`/profiles/${selectedId}/evaluations/${evaluation.id}/materials`, { method: "POST", body: JSON.stringify({ screening_questions: ["Qual sua pretensão salarial?", "Qual sua disponibilidade?"] }) }));
+      notify("success", "Currículo e respostas gerados — revise antes de enviar.");
+    } catch (error) { notify("error", (error as Error).message); }
+    finally { setGenerating(false); }
   }
 
   const pendingReviewCount = reviews.filter((review) => review.status === "pendente").length;
 
-  return <div className="shell">
-    <header className="topbar">
-      <div className="brand-lockup">
-        <Image className="brand-logo" src="/brand/scout-logo.png" alt="Scout" width={1444} height={469} priority />
-        <span className="brand-context">Painel local · candidaturas seguras</span>
-      </div>
-    </header>
-
-    <aside className="sidebar">
-      <div className="card profile-picker">
-        <span className="label">Perfil ativo</span>
-        <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
-          <option value="">Selecione</option>
-          {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.label} · {profile.status}</option>)}
-        </select>
-      </div>
-
-      <div className="card">
-        <span className="title">Novo perfil por currículo</span>
-        <p className="notice">Envie o currículo — o Scout extrai nome, profissão e sugere cargos e faixa salarial. Nada é gravado sem sua confirmação.</p>
-        <form onSubmit={sendResume} className="upload-drop">
-          <input required type="file" accept=".pdf,.docx" onChange={(event) => setResumeFile(event.target.files?.[0] ?? null)} />
-          <button>Enviar currículo</button>
-        </form>
-      </div>
-    </aside>
-
-    <main className="main">
-      {message && <p className="message">{message}</p>}
-
-      {wizard && wizard.stage !== "confirmado" ? <div className="wizard-panel">
-        <div className="stepper">
-          <div className={`step ${wizard.stage === "upload" ? "active" : "done"}`}><span className="dot">1</span>Currículo</div>
-          <div className="rule" />
-          <div className={`step ${["perguntas", "salario"].includes(wizard.stage) ? "active" : wizard.stage === "pronto" ? "done" : ""}`}><span className="dot">2</span>Revisão</div>
-          <div className="rule" />
-          <div className={`step ${wizard.stage === "pronto" ? "active" : ""}`}><span className="dot">3</span>Confirmação</div>
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand-lockup">
+          <Image className="brand-logo" src="/brand/scout-logo.png" alt="Scout" width={1444} height={469} priority />
+          <span className="brand-context">Painel local · candidaturas seguras</span>
         </div>
+      </header>
 
-        {wizard.stage === "upload" && <article className="card">
-          <span className="title">Aguardando currículo</span>
-          <p className="hint">Envie o arquivo pela barra lateral para continuar este rascunho.</p>
-        </article>}
+      <Sidebar profiles={profiles} selectedId={selectedId} onSelectProfile={selectProfile} resumeFile={resumeFile} onResumeFile={setResumeFile} uploading={uploading} onSendResume={sendResume} />
 
-        {["perguntas", "salario"].includes(wizard.stage) && <>
-          <article className="card wizard-card">
-            <span className="title">Revisão do currículo</span>
-            <p className="notice">Origem: {wizard.extracted_proposal.source ?? "extração local"}. Nada abaixo entra no perfil sem sua confirmação.</p>
-            <div className="field-row">
-              <label>Nome<input required value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Nome extraído do currículo" /></label>
-              <label>Profissão<input required value={profession} onChange={(event) => setProfession(event.target.value)} placeholder="Profissão extraída do currículo" /></label>
-            </div>
-            {wizard.extracted_proposal.attributes && Object.keys(wizard.extracted_proposal.attributes).length > 0 && <details><summary>Fatos extraídos para revisão</summary><pre>{JSON.stringify(wizard.extracted_proposal.attributes, null, 2)}</pre></details>}
-            {wizard.questions.length > 0 && <details><summary>Perguntas geradas</summary><ul>{wizard.questions.map((question, index) => <li key={question.id ?? index}>{question.prompt ?? question.id}{question.required && " *"}</li>)}</ul></details>}
+      <main className="main">
+        <Feedback notice={notice} onDismiss={() => setNotice(null)} />
+
+        {booting ? (
+          <div className="boot-loading" aria-label="Carregando painel">
+            <div className="skeleton-strip" />
+            <div className="skeleton-block" />
+            <div className="skeleton-block" />
+          </div>
+        ) : bootError ? (
+          <article className="card empty-state">
+            <span className="title">Não foi possível falar com a API local</span>
+            <p className="hint">{bootError} Verifique se o backend está rodando em {api} e tente novamente.</p>
+            <button className="secondary" onClick={boot}>Tentar novamente</button>
           </article>
+        ) : <>
+          {safety && <StatusStrip safety={safety} mode={settings?.application_mode ?? null} pendingReviewCount={pendingReviewCount} />}
 
-          <article className="card wizard-card">
-            <span className="title">Cargos sugeridos</span>
-            {!wizard.extracted_proposal.career_suggestions ? <button type="button" className="secondary" onClick={suggestCareers}>Sugerir cargos e faixa salarial</button>
-              : wizard.extracted_proposal.career_suggestions.length === 0 ? <p className="hint">Nenhuma sugestão disponível (configure DeepSeek). Informe os cargos manualmente abaixo.</p>
-              : <div className="suggestion-grid">{wizard.extracted_proposal.career_suggestions.map((suggestion, index) => <div className="suggestion-card" key={`${suggestion.role}-${index}`}>
-                <span className="role">{suggestion.role}</span>
-                {suggestion.reason && <p className="hint">{suggestion.reason}</p>}
-                {suggestion.salary_research?.manual_salary_required ? <p className="hint">Sem faixa confiável ainda para este cargo.</p>
-                  : <p className="salary-line">R$ {suggestion.salary_research?.suggested_min_brl?.toLocaleString("pt-BR")} – {suggestion.salary_research?.suggested_max_brl?.toLocaleString("pt-BR")}<br /><span className="hint">{suggestion.salary_research?.origin === "historico_scout" ? "vagas reais do Scout" : "busca externa"}</span></p>}
-                <button type="button" className="secondary" onClick={() => useSuggestedRole(suggestion.role)}>Usar este cargo</button>
-              </div>)}</div>}
-          </article>
+          {wizard && wizard.stage !== "confirmado" ? (
+            <WizardPanel
+              wizard={wizard}
+              form={wizardForm}
+              onFormChange={updateWizardForm}
+              gapDecisions={gapDecisions}
+              onGapDecision={handleGapDecision}
+              questionAnswers={questionAnswers}
+              onQuestionAnswer={handleQuestionAnswer}
+              suggestingCareers={suggestingCareers}
+              researchingSalary={researchingSalary}
+              confirming={confirming}
+              reviewError={reviewError}
+              onSuggestCareers={suggestCareers}
+              onUseSuggestedRole={useSuggestedRole}
+              onResearchSalary={researchSalary}
+              onConfirm={confirmOnboarding}
+            />
+          ) : selectedId && safety ? <>
+            {currentVersion && <ProfileBaseCard form={profileForm} onFormChange={updateProfileForm} versions={versions} saving={savingProfile} onSave={saveProfile} />}
 
-          <article className="card wizard-card">
-            <span className="title">Cargos-alvo, gaps e modelo de trabalho</span>
-            <form onSubmit={researchSalary}>
-              <div className="field-row">
-                <input required value={roles} onChange={(event) => setRoles(event.target.value)} placeholder="Cargos, separados por vírgula" />
-                <input required value={locations} onChange={(event) => setLocations(event.target.value)} placeholder="Localidades" />
-              </div>
-              <input required value={workModels} onChange={(event) => setWorkModels(event.target.value)} placeholder="Modelos de trabalho" />
-              <span className="title">Gaps sugeridos</span>
-              {proposedGaps.length === 0 ? <p className="hint">Nenhum gap foi sugerido. Confirme eventuais gaps próprios abaixo.</p> : proposedGaps.map((gap) => <fieldset className="gap-choice" key={gap.id}>
-                <legend>{gap.label}</legend>
-                {gap.reason && <span className="hint">{gap.reason}</span>}
-                <div className="toggle-row">
-                  <label><input type="radio" name={`gap-${gap.id}`} checked={gapDecisions[gap.id] === "confirmado"} onChange={() => setGapDecisions((current) => ({ ...current, [gap.id]: "confirmado" }))} /> É um gap</label>
-                  <label><input type="radio" name={`gap-${gap.id}`} checked={gapDecisions[gap.id] === "rejeitado"} onChange={() => setGapDecisions((current) => ({ ...current, [gap.id]: "rejeitado" }))} /> Não é</label>
-                </div>
-              </fieldset>)}
-              <input value={knownGaps} onChange={(event) => setKnownGaps(event.target.value)} placeholder="Outros gaps confirmados, separados por vírgula" />
-              <button>Salvar revisão e pesquisar salário</button>
-            </form>
-          </article>
-        </>}
-
-        {wizard.stage === "pronto" && <article className="card wizard-card">
-          <span className="title">Faixa salarial e confirmação</span>
-          <div className="salary-result">
-            {wizard.salary_research.manual_salary_required ? <p>Sem duas fontes independentes; preencha a faixa manualmente.</p> : <p>Sugestão: R$ {wizard.salary_research.suggested_min_brl?.toLocaleString("pt-BR")} a R$ {wizard.salary_research.suggested_max_brl?.toLocaleString("pt-BR")}</p>}
-            <p className="hint">Origem: {wizard.salary_research.origin ?? "não informada"}</p>
-            {wizard.salary_research.evidence?.map((item, index) => <p key={`${item.url ?? item.source}-${index}`} className="hint">
-              {item.url ? <a href={item.url} target="_blank" rel="noreferrer">{item.title || item.source || item.url}</a> : <span>{item.title || item.source || "Fonte"}</span>}
-              {typeof item.min_brl === "number" && typeof item.max_brl === "number" && ` · R$ ${item.min_brl.toLocaleString("pt-BR")}–${item.max_brl.toLocaleString("pt-BR")}`}
-            </p>)}
-          </div>
-          <form onSubmit={confirmOnboarding}>
-            <div className="field-row">
-              <input required type="number" min="0" value={salaryMin} onChange={(event) => setSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" />
-              <input required type="number" min="0" value={salaryMax} onChange={(event) => setSalaryMax(event.target.value)} placeholder="Salário máximo BRL" />
-            </div>
-            <select value={applicationMode} onChange={(event) => setApplicationMode(event.target.value)}><option value="manual">Revisão manual</option><option value="automatico">Automático</option></select>
-            <button>Confirmar faixa e ativar perfil</button>
-          </form>
-        </article>}
-      </div> : selectedId && safety ? <>
-        <div className="status-strip">
-          <div className="status-cell">
-            <span className="label">Automação</span>
-            <span className={`pill ${safety.kill_switch_enabled ? "pill-attention" : "pill-safe"}`}>{safety.kill_switch_enabled ? "Pausada" : "Ativa"}</span>
-          </div>
-          <div className="status-cell">
-            <span className="label">Envios hoje</span>
-            <span className="status-value">{safety.automatic_submissions_today}<span className="unit">de {safety.daily_submission_limit} · restam {safety.remaining_submissions_today}</span></span>
-          </div>
-          <div className="status-cell">
-            <span className="label">Fila manual</span>
-            <span className="status-value">{pendingReviewCount}<span className="unit">pendente{pendingReviewCount === 1 ? "" : "s"}</span></span>
-          </div>
-        </div>
-
-        {currentVersion && <article className="card">
-          <span className="title">Perfil-base</span>
-          <form onSubmit={saveProfile}>
-            <input required value={editLabel} onChange={(event) => setEditLabel(event.target.value)} placeholder="Nome" />
-            <input required value={editProfession} onChange={(event) => setEditProfession(event.target.value)} placeholder="Profissão" />
-            <input value={editRoles} onChange={(event) => setEditRoles(event.target.value)} placeholder="Cargos-alvo" />
-            <input value={editLocations} onChange={(event) => setEditLocations(event.target.value)} placeholder="Localidades" />
-            <input value={editWorkModels} onChange={(event) => setEditWorkModels(event.target.value)} placeholder="Modelos de trabalho" />
-            <input value={editGaps} onChange={(event) => setEditGaps(event.target.value)} placeholder="Gaps confirmados" />
             <div className="grid-2">
-              <input type="number" min="0" value={editSalaryMin} onChange={(event) => setEditSalaryMin(event.target.value)} placeholder="Salário mínimo BRL" />
-              <input type="number" min="0" value={editSalaryMax} onChange={(event) => setEditSalaryMax(event.target.value)} placeholder="Salário máximo BRL" />
+              <SafetyCard safety={safety} mode={settings?.application_mode ?? null} dailyLimit={dailyLimit} onDailyLimit={setDailyLimit} modePending={modePending} onToggleKillSwitch={requestKillSwitchToggle} onSaveDailyLimit={saveDailyLimit} onChangeMode={requestModeChange} />
+              <ReviewQueueCard reviews={reviews} onDecide={requestReviewDecision} />
             </div>
-            <button>Salvar nova versão</button>
-          </form>
-          <details>
-            <summary>Histórico de versões ({versions.length})</summary>
-            {versions.map((version) => <p key={version.id} className="hint" style={{ marginTop: "var(--space-xs)" }}><strong>v{version.number} · {version.label}</strong><br />{new Date(version.created_at).toLocaleString("pt-BR")} · {version.target_roles.join(", ") || "sem cargos"}</p>)}
-          </details>
-        </article>}
 
-        <div className="grid-2">
-          <article className="card">
-            <span className="title">Safety</span>
-            <button className={safety.kill_switch_enabled ? undefined : "danger"} onClick={toggleKillSwitch}>{safety.kill_switch_enabled ? "Retomar automação" : "Pausar automação"}</button>
-            <form onSubmit={saveDailyLimit}>
-              <label>Teto diário<input type="number" min="0" value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /></label>
-              <button className="secondary">Salvar teto</button>
-            </form>
-          </article>
+            <PlatformsCard platforms={platforms} pendingKey={platformPending} onToggle={requestPlatformToggle} />
 
-          <article className="card">
-            <span className="title">Fila manual</span>
-            {reviews.length ? <div className="review-list">{reviews.map((review) => <div className="review-item" key={review.id}>
-              <div>
-                <p>{review.reason}</p>
-                <span className={`pill ${review.status === "pendente" ? "pill-attention" : "pill-neutral"}`}>{review.status}</span>
-              </div>
-              {review.status === "pendente" && <div className="actions"><button className="secondary" onClick={() => decideReview(review, true)}>Aprovar</button><button className="danger" onClick={() => decideReview(review, false)}>Rejeitar</button></div>}
-            </div>)}</div> : <p className="hint">Fila vazia.</p>}
-          </article>
-        </div>
+            <ManualJobCard profileId={selectedId} jobTitle={jobTitle} jobText={jobText} onJobTitle={setJobTitle} onJobText={setJobText} evaluating={evaluating} evaluation={evaluation} materials={materials} generating={generating} onEvaluate={evaluateManualJob} onGenerateMaterials={generateMaterials} />
 
-        <article className="card">
-          <span className="title">Plataformas</span>
-          <div className="platform-grid">{platforms.map((platform) => <div className="platform" key={platform.id}>
-            <strong>{platform.platform}</strong>
-            <label><input type="checkbox" checked={platform.discovery_enabled} onChange={() => updatePlatform(platform, "discovery_enabled")} /> Discovery</label>
-            <label><input type="checkbox" checked={platform.submission_enabled} onChange={() => updatePlatform(platform, "submission_enabled")} /> Submission</label>
-            <span className={`pill ${platform.account_configured ? "pill-safe" : "pill-neutral"}`}>{platform.account_configured ? "conta configurada" : "sem conta"}</span>
-            {platform.automation_block_reason && <span className="hint">{platform.automation_block_reason}</span>}
-          </div>)}</div>
-        </article>
+            <AuditCard audit={audit} auditFrom={auditFrom} auditTo={auditTo} auditPlatform={auditPlatform} onAuditFrom={setAuditFrom} onAuditTo={setAuditTo} onAuditPlatform={setAuditPlatform} platforms={platforms} onFilter={filterAudit} onClearFilters={clearAuditFilters} />
+          </> : (
+            <article className="card empty-state">
+              <span className="title">Comece por um perfil</span>
+              <p className="hint">{profiles.length ? "Selecione um perfil na barra lateral." : "Envie um currículo pela barra lateral para criar o primeiro perfil."}</p>
+            </article>
+          )}
+        </>}
+      </main>
 
-        <article className="card">
-          <span className="title">Vaga manual (LinkedIn)</span>
-          <p className="hint">O Scout apenas avalia e gera material; nunca acessa ou automatiza o LinkedIn.</p>
-          <form onSubmit={evaluateManualJob}>
-            <input required value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} placeholder="Título da vaga" />
-            <textarea required value={jobText} onChange={(event) => setJobText(event.target.value)} placeholder="Cole a descrição completa da vaga" />
-            <button>Avaliar vaga</button>
-          </form>
-          {evaluation && <div className="salary-result">
-            <p>Score: {evaluation.score ?? "não calculado"} · {evaluation.decision}{evaluation.reason && ` · ${evaluation.reason}`}</p>
-            {evaluation.score !== null && <button className="secondary" onClick={generateMaterials}>Gerar currículo e respostas</button>}
-          </div>}
-          {materials && <div className="salary-result">
-            <a className="download" href={`${api}/profiles/${selectedId}/resumes/${materials.resume.id}/download`}>Baixar currículo DOCX</a>
-            {materials.answers.map((answer) => <p key={answer.question}><strong>{answer.question}</strong><br />{answer.answer}</p>)}
-          </div>}
-        </article>
-
-        <article className="card">
-          <span className="title">Auditoria</span>
-          <form className="audit-filters" onSubmit={filterAudit}>
-            <label>De<input type="date" value={auditFrom} onChange={(event) => setAuditFrom(event.target.value)} /></label>
-            <label>Até<input type="date" value={auditTo} onChange={(event) => setAuditTo(event.target.value)} /></label>
-            <label>Plataforma<select value={auditPlatform} onChange={(event) => setAuditPlatform(event.target.value)}><option value="">Todas</option>{platforms.map((platform) => <option key={platform.platform} value={platform.platform}>{platform.platform}</option>)}</select></label>
-            <button className="secondary">Filtrar auditoria</button>
-          </form>
-          {audit.length ? <div className="audit-list">{audit.slice(0, 50).map((event) => <div className="audit-row" key={event.id}>
-            <span>{event.event_type}{typeof event.payload.platform === "string" && ` · ${event.payload.platform}`}</span>
-            <span className="timestamp">{new Date(event.occurred_at).toLocaleString("pt-BR")}</span>
-          </div>)}</div> : <p className="hint">Nenhum evento para os filtros.</p>}
-        </article>
-      </> : <article className="card empty-state">
-        <span className="title">Comece por um perfil</span>
-        <p className="hint">Crie ou selecione um perfil na barra lateral.</p>
-      </article>}
-    </main>
-  </div>;
+      <ConfirmDialog request={dialog} onClose={() => setDialog(null)} />
+    </div>
+  );
 }

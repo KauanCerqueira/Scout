@@ -1,40 +1,48 @@
-import { FormEvent } from "react";
 import type { Profile } from "../lib/types";
-import { profileStatusLabel } from "../lib/format";
 
-export function Sidebar({ profiles, selectedId, onSelectProfile, resumeFile, onResumeFile, uploading, onSendResume }: {
+export type WorkspaceSection = "hoje" | "oportunidades" | "candidaturas" | "perfil" | "configuracoes";
+
+const NAVIGATION: { key: WorkspaceSection; label: string }[] = [
+  { key: "hoje", label: "Hoje" },
+  { key: "oportunidades", label: "Oportunidades" },
+  { key: "candidaturas", label: "Candidaturas" },
+  { key: "perfil", label: "Perfil de busca" },
+  { key: "configuracoes", label: "Configurações" },
+];
+
+export function Sidebar({ profiles, selectedId, activeSection, onNavigate }: {
   profiles: Profile[];
   selectedId: string;
-  onSelectProfile: (id: string) => void;
-  resumeFile: File | null;
-  onResumeFile: (file: File | null) => void;
-  uploading: boolean;
-  onSendResume: (event: FormEvent) => void;
+  activeSection: WorkspaceSection;
+  onNavigate: (section: WorkspaceSection) => void;
 }) {
+  const selectedProfile = profiles.find((profile) => profile.id === selectedId);
   return (
     <aside className="sidebar">
-      <div className="card profile-picker">
-        <label className="label" htmlFor="profile-select">Perfil ativo</label>
-        <select id="profile-select" value={selectedId} onChange={(event) => onSelectProfile(event.target.value)}>
-          <option value="">Selecione</option>
-          {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.label} · {profileStatusLabel(profile.status)}</option>)}
-        </select>
+      <div className="profile-picker">
+        <div className="profile-picker-summary">
+          <span className="profile-avatar" aria-hidden="true">{selectedProfile?.label.trim().charAt(0).toUpperCase() || "S"}</span>
+          <span>
+            <strong>{selectedProfile?.label || "Selecione um perfil"}</strong>
+            <small>{selectedProfile?.profession || "Seu espaço no Scout"}</small>
+          </span>
+        </div>
       </div>
 
-      <div className="card">
-        <span className="title">Novo perfil por currículo</span>
-        <p className="notice">Envie o currículo — o Scout extrai nome, profissão e sugere cargos e faixa salarial. Nada é gravado sem sua confirmação.</p>
-        <form onSubmit={onSendResume} className="upload-drop">
-          <span className="upload-caption">Arquivo do currículo (PDF ou DOCX)</span>
-          <label className="file-picker">
-            <input required type="file" accept=".pdf,.docx" aria-label="Arquivo do currículo (PDF ou DOCX)" onChange={(event) => onResumeFile(event.target.files?.[0] ?? null)} />
-            <span className="file-picker-button">Escolher arquivo</span>
-            <span className="file-picker-name">{resumeFile ? resumeFile.name : "Nenhum arquivo selecionado"}</span>
-          </label>
-          {uploading && <p className="hint">Extraindo com IA — pode levar até um minuto. Não feche esta página.</p>}
-          <button disabled={uploading}>{uploading && <span className="spinner" />}{uploading ? "Extraindo…" : "Enviar currículo"}</button>
-        </form>
-      </div>
+      {selectedProfile && <nav className="workspace-nav" aria-label="Navegação do painel">
+        {NAVIGATION.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className={activeSection === item.key ? "active" : ""}
+            onClick={() => onNavigate(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>}
+
+      <p className="sidebar-account-note">Conta individual · um perfil profissional</p>
     </aside>
   );
 }

@@ -68,10 +68,88 @@ class ApplicationStatus(StrEnum):
     CANCELLED = "cancelada"
 
 
-class Profile(SQLModel, table=True):
-    __tablename__ = "profiles"
+class DiscoveryRunStatus(StrEnum):
+    QUEUED = "na_fila"
+    RUNNING = "buscando"
+    COMPLETED = "concluida"
+    PARTIAL = "parcial"
+    FAILED = "falhou"
+
+
+class UserStatus(StrEnum):
+    ACTIVE = "ativo"
+    LEGACY_UNCLAIMED = "legacy_unclaimed"
+    DISABLED = "desativado"
+
+
+class SubscriptionStatus(StrEnum):
+    TRIAL = "trial"
+    ACTIVE = "ativa"
+    PAST_DUE = "inadimplente"
+    CANCELED = "cancelada"
+
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
 
     id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(unique=True, index=True, min_length=3, max_length=320)
+    password_hash: str | None = Field(default=None, max_length=512)
+    status: UserStatus = Field(default=UserStatus.ACTIVE, sa_column=Column(String(30), nullable=False, index=True))
+    email_verified_at: datetime | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime = Field(default_factory=utc_now, nullable=False)
+    deleted_at: datetime | None = Field(default=None)
+
+
+class UserSession(SQLModel, table=True):
+    __tablename__ = "user_sessions"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    token_hash: str = Field(unique=True, index=True, min_length=64, max_length=64)
+    expires_at: datetime = Field(index=True)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    revoked_at: datetime | None = Field(default=None)
+
+
+class Subscription(SQLModel, table=True):
+    __tablename__ = "subscriptions"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", unique=True, index=True)
+    provider: str = Field(default="local", max_length=40)
+    provider_customer_id: str | None = Field(default=None, max_length=200)
+    provider_subscription_id: str | None = Field(default=None, max_length=200)
+    plan_code: str = Field(default="scout_individual", max_length=80)
+    status: SubscriptionStatus = Field(default=SubscriptionStatus.TRIAL, sa_column=Column(String(30), nullable=False, index=True))
+    trial_opportunity_limit: int = Field(default=3, ge=0)
+    current_period_end: datetime | None = Field(default=None)
+    cancel_at_period_end: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime = Field(default_factory=utc_now, nullable=False)
+
+
+class UsageEvent(SQLModel, table=True):
+    __tablename__ = "usage_events"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", index=True)
+    profile_id: str | None = Field(default=None, foreign_key="profiles.id", index=True)
+    metric: str = Field(index=True, min_length=1, max_length=80)
+    quantity: int = Field(default=1, ge=1)
+    idempotency_key: str = Field(unique=True, min_length=1, max_length=200)
+    cost_usd_micros: int = Field(default=0, ge=0)
+    occurred_at: datetime = Field(default_factory=utc_now, nullable=False, index=True)
+
+
+class Profile(SQLModel, table=True):
+    __tablename__ = "profiles"
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str | None = Field(default=None, foreign_key="users.id", index=True)
     status: ProfileStatus = Field(default=ProfileStatus.DRAFT, sa_column=Column(String(20), nullable=False, index=True))
     current_version_id: str | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utc_now, nullable=False)
@@ -134,6 +212,24 @@ class SourceHealth(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now, nullable=False)
 
 
+class DiscoveryRun(SQLModel, table=True):
+    __tablename__ = "discovery_runs"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    profile_id: str = Field(foreign_key="profiles.id", index=True)
+    status: DiscoveryRunStatus = Field(
+        default=DiscoveryRunStatus.QUEUED,
+        sa_column=Column(String(20), nullable=False, index=True),
+    )
+    platforms: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    completed_platforms: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    failed_platforms: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    evaluation_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    started_at: datetime | None = Field(default=None)
+    finished_at: datetime | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now, nullable=False, index=True)
+
+
 class AuthenticationChallenge(SQLModel, table=True):
     __tablename__ = "authentication_challenges"
     __table_args__ = (UniqueConstraint("profile_id", "platform", "local_date", "ordinal"),)
@@ -155,6 +251,7 @@ class Job(SQLModel, table=True):
     source: str = Field(index=True, min_length=1, max_length=40)
     url: str = Field(min_length=1, max_length=2048)
     title: str = Field(min_length=1, max_length=300)
+    company: str | None = Field(default=None, max_length=200)
     location: str | None = Field(default=None, max_length=160)
     work_model: str | None = Field(default=None, max_length=40)
     description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))

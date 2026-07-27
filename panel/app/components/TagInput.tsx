@@ -36,7 +36,10 @@ export function TagInput({ value, onChange, placeholder, suggestions, invalid, i
     }
   }
 
-  const availableSuggestions = (suggestions ?? []).filter((s) => !tags.includes(s));
+  const normalizedTags = new Set(tags.map((tag) => tag.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR")));
+  const availableSuggestions = (suggestions ?? []).filter(
+    (suggestion) => !normalizedTags.has(suggestion.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR")),
+  );
 
   return (
     <div>

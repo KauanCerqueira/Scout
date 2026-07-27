@@ -88,7 +88,7 @@ def prepare_application(session: Session, profile_id: str, data: ApplicationCrea
     if data.platform not in SUPPORTED_PLATFORMS or job is None or job.source != data.platform:
         raise HTTPException(status_code=409, detail="Plataforma de submission invalida para esta vaga")
     if resume is None or resume.profile_id != profile_id or resume.evaluation_id != evaluation.id or resume.profile_version_id != evaluation.profile_version_id:
-        raise HTTPException(status_code=409, detail="CurrÃ­culo nÃ£o pertence Ã  avaliaÃ§Ã£o")
+        raise HTTPException(status_code=409, detail="Currículo não pertence à avaliação")
     existing = session.exec(select(Application).where(Application.profile_id == profile_id, Application.job_id == evaluation.job_id)).first()
     if existing is not None:
         return existing

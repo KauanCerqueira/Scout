@@ -15,6 +15,7 @@ export function ManualJobCard({
   generating,
   onEvaluate,
   onGenerateMaterials,
+  variant = "full",
 }: {
   profileId: string;
   jobTitle: string;
@@ -27,24 +28,35 @@ export function ManualJobCard({
   generating: boolean;
   onEvaluate: (event: FormEvent) => void;
   onGenerateMaterials: () => void;
+  variant?: "full" | "home";
 }) {
   const highlights = evaluation ? evaluationHighlights(evaluation.breakdown) : null;
 
   return (
-    <article className="card manual-job-card">
+    <article className={`${variant === "full" ? "card " : ""}manual-job-card manual-job-card-${variant}`}>
       <div className="manual-job-header">
         <div>
-          <span className="title">Analise sua vaga real</span>
-          <p className="hint">
-            Cole o titulo e a descricao de uma vaga que voce quer avaliar. O Scout analisa o fit
-            e gera material; LinkedIn continua sem automacao.
-          </p>
+          {variant === "home" ? (
+            <>
+              <p className="label">Analisar uma vaga</p>
+              <h2>Comece pela vaga que está na sua frente.</h2>
+              <p className="manual-job-description">Cole o título e a descrição. O Scout mostra se vale seguir e como fortalecer sua candidatura.</p>
+            </>
+          ) : (
+            <>
+              <span className="title">Analise sua vaga real</span>
+              <p className="hint">
+                Cole o título e a descrição de uma vaga que você quer avaliar. O Scout analisa o fit
+                e gera material; LinkedIn continua sem automação.
+              </p>
+            </>
+          )}
         </div>
       </div>
 
-      <form onSubmit={onEvaluate}>
+      <form className="manual-job-form" onSubmit={onEvaluate}>
         <label>
-          Titulo da vaga
+          Título da vaga
           <input
             required
             value={jobTitle}
@@ -53,7 +65,7 @@ export function ManualJobCard({
           />
         </label>
         <label>
-          Descricao completa
+          Descrição completa
           <textarea
             required
             value={jobText}
@@ -63,7 +75,7 @@ export function ManualJobCard({
         </label>
         <button disabled={evaluating}>
           {evaluating && <span className="spinner" />}
-          {evaluating ? "Avaliando..." : "Avaliar vaga"}
+          {evaluating ? "Analisando sua vaga..." : "Analisar esta vaga"}
         </button>
       </form>
 
@@ -118,7 +130,7 @@ export function ManualJobCard({
 
           {evaluation.score !== null && (
             <div className="first-value-actions">
-              <button className="secondary" onClick={onGenerateMaterials} disabled={generating}>
+              <button onClick={onGenerateMaterials} disabled={generating}>
                 {generating && <span className="spinner" />}
                 {generating ? "Gerando..." : "Gerar meus materiais para esta vaga"}
               </button>
@@ -130,7 +142,7 @@ export function ManualJobCard({
       {materials && (
         <div className="salary-result generated-materials">
           <a className="download" href={`${api}/profiles/${profileId}/resumes/${materials.resume.id}/download`}>
-            Baixar curriculo DOCX
+            Baixar currículo DOCX
           </a>
           <div className="generated-materials-list">
             {materials.answers.map((answer) => (

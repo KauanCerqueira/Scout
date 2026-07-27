@@ -1,6 +1,29 @@
 import type { Question, SalaryResearch } from "./types";
 
-export const split = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+function comparisonKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase("pt-BR");
+}
+
+export const split = (value: string) => {
+  const seen = new Set<string>();
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => {
+      const key = comparisonKey(item);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+};
+
+export function isWorkModel(value: string): boolean {
+  return ["remoto", "hibrido", "presencial"].includes(comparisonKey(value));
+}
 
 export const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
@@ -106,10 +129,23 @@ export function evaluationReasonLabel(reason: string | null): string | null {
 }
 
 export function fitBand(score: number | null): string {
-  if (score === null) return "Revisao manual";
-  if (score >= 80) return "Forte match";
+  if (score === null) return "Revisão necessária";
+  if (score >= 80) return "Forte oportunidade";
   if (score >= 60) return "Bom potencial";
-  return "Baixo fit";
+  return "Baixa compatibilidade";
+}
+
+export function formatRelativeDate(value: string | null | undefined): string {
+  if (!value) return "Data não informada";
+  const timestamp = new Date(value).getTime();
+  if (Number.isNaN(timestamp)) return "Data não informada";
+  const minutes = Math.max(0, Math.round((Date.now() - timestamp) / 60_000));
+  if (minutes < 1) return "Agora";
+  if (minutes < 60) return `Há ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `Há ${hours} h`;
+  const days = Math.round(hours / 24);
+  return `Há ${days} ${days === 1 ? "dia" : "dias"}`;
 }
 
 export function evaluationHighlights(breakdown: Record<string, unknown>): {

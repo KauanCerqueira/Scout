@@ -23,7 +23,7 @@ def test_each_discovery_connector_parses_fixture(platform: str) -> None:
 
 
 def test_parser_fails_closed_when_markup_changes() -> None:
-    with pytest.raises(ValueError, match="mudanÃ§a de HTML"):
+    with pytest.raises(ValueError, match="mudança de HTML"):
         parse_jobs("gupy", "<html><p>layout desconhecido</p></html>", "https://example.test")
 
 

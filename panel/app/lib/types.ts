@@ -1,4 +1,7 @@
 export type Profile = { id: string; label: string; profession: string; status: string; current_version_id: string | null; version_number: number };
+export type AuthUser = { id: string; name: string; email: string; status: string };
+export type Subscription = { id: string; plan_code: string; status: string; provider: string; trial_opportunity_limit: number; current_period_end: string | null; cancel_at_period_end: boolean };
+export type UsageSummary = { totals: Record<string, number> };
 export type ProfileVersion = { id: string; profile_id: string; number: number; label: string; profession: string; target_roles: string[]; locations: string[]; work_models: string[]; known_gaps: string[]; salary_min_brl: number | null; salary_max_brl: number | null; attributes: Record<string, unknown>; confirmed_at: string | null; created_at: string };
 export type Safety = { kill_switch_enabled: boolean; daily_submission_limit: number; automatic_submissions_today: number; remaining_submissions_today: number };
 export type ProfileSettings = { profile_id: string; application_mode: string; score_threshold: number; daily_submission_limit: number; kill_switch_enabled: boolean };
@@ -29,6 +32,54 @@ export type Evaluation = {
   breakdown: Record<string, unknown>;
 };
 export type Materials = { resume: { id: string }; answers: { question: string; answer: string }[] };
+export type DiscoveryRun = {
+  id: string;
+  profile_id: string;
+  status: "na_fila" | "buscando" | "concluida" | "parcial" | "falhou";
+  platforms: string[];
+  completed_platforms: string[];
+  failed_platforms: Record<string, string>;
+  evaluation_ids: string[];
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+};
+export type Opportunity = {
+  evaluation_id: string;
+  job_id: string;
+  source: string;
+  url: string;
+  title: string;
+  company: string | null;
+  location: string | null;
+  work_model: string | null;
+  salary_min_brl: number | null;
+  salary_max_brl: number | null;
+  score: number | null;
+  decision: string;
+  reason: string | null;
+  breakdown: Record<string, unknown>;
+  evaluated_at: string;
+  has_materials: boolean;
+  application_status: string | null;
+};
+export type ApplicationSummary = {
+  id: string;
+  evaluation_id: string;
+  job_id: string;
+  title: string;
+  company: string | null;
+  source: string;
+  url: string;
+  score: number | null;
+  platform: string;
+  status: string;
+  attempt_count: number;
+  external_reference: string | null;
+  last_error_code: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 export type Notice = { kind: "info" | "success" | "warning" | "error"; text: string };
 export type PlatformField = "discovery_enabled" | "submission_enabled";

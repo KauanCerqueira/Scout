@@ -7,11 +7,45 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models import (
     ApplicationMode,
+    DiscoveryRunStatus,
     ManualReviewReason,
     ManualReviewStatus,
     OnboardingStage,
     ProfileStatus,
+    SubscriptionStatus,
 )
+
+
+class RegisterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class LoginCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class UserRead(BaseModel):
+    id: str
+    name: str
+    email: str
+    status: str
+
+
+class SubscriptionRead(BaseModel):
+    id: str
+    plan_code: str
+    status: SubscriptionStatus
+    provider: str
+    trial_opportunity_limit: int
+    current_period_end: datetime | None
+    cancel_at_period_end: bool
+
+
+class UsageSummaryRead(BaseModel):
+    totals: dict[str, int]
 
 
 class ProfileDraftCreate(BaseModel):
@@ -198,6 +232,7 @@ class JobCreate(BaseModel):
     source: str = Field(min_length=1, max_length=40)
     url: str = Field(min_length=1, max_length=2048)
     title: str = Field(min_length=1, max_length=300)
+    company: str | None = Field(default=None, max_length=200)
     location: str | None = Field(default=None, max_length=160)
     work_model: str | None = Field(default=None, max_length=40)
     description: str = Field(min_length=1)
@@ -218,6 +253,41 @@ class EvaluationRead(BaseModel):
     decision: str
     reason: str | None
     breakdown: dict[str, Any]
+
+
+class DiscoveryRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    profile_id: str
+    status: DiscoveryRunStatus
+    platforms: list[str]
+    completed_platforms: list[str]
+    failed_platforms: dict[str, str]
+    evaluation_ids: list[str]
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class OpportunityRead(BaseModel):
+    evaluation_id: str
+    job_id: str
+    source: str
+    url: str
+    title: str
+    company: str | None
+    location: str | None
+    work_model: str | None
+    salary_min_brl: int | None
+    salary_max_brl: int | None
+    score: int | None
+    decision: str
+    reason: str | None
+    breakdown: dict[str, Any]
+    evaluated_at: datetime
+    has_materials: bool
+    application_status: str | None
 
 
 class MaterialCreate(BaseModel):
@@ -266,6 +336,16 @@ class ApplicationRead(BaseModel):
     last_error_code: str | None
 
 
+class ApplicationSummaryRead(ApplicationRead):
+    title: str
+    company: str | None
+    source: str
+    url: str
+    score: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class PlatformConfigUpdate(BaseModel):
     discovery_enabled: bool | None = None
     submission_enabled: bool | None = None
@@ -283,6 +363,7 @@ class PlatformConfigRead(BaseModel):
 
 class ManualJobCreate(BaseModel):
     title: str = Field(min_length=1, max_length=300)
+    company: str | None = Field(default=None, max_length=200)
     description: str = Field(min_length=1)
     location: str | None = Field(default=None, max_length=160)
     work_model: str | None = Field(default=None, max_length=40)

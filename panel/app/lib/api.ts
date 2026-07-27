@@ -22,7 +22,11 @@ function formatApiError(body: unknown): string {
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isForm = init?.body instanceof FormData;
-  const response = await fetch(`${api}${path}`, { ...init, headers: isForm ? init?.headers : { "Content-Type": "application/json", ...init?.headers } });
+  const response = await fetch(`${api}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: isForm ? init?.headers : { "Content-Type": "application/json", ...init?.headers },
+  });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(formatApiError(body));

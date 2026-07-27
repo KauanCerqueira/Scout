@@ -32,6 +32,7 @@ from .models import (
     ResumeUpload,
     ScreeningAnswerDraft,
     SubmissionAttempt,
+    UsageEvent,
 )
 from .schemas import (
     OnboardingAnswerUpdate,
@@ -71,8 +72,12 @@ def _read(session: OnboardingSession) -> dict:
     }
 
 
-def create_session(session: Session, data: OnboardingSessionCreate) -> dict:
-    profile = Profile()
+def create_session(session: Session, data: OnboardingSessionCreate, user_id: str | None = None) -> dict:
+    if user_id is not None:
+        existing = session.exec(select(Profile).where(Profile.user_id == user_id)).first()
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="Sua conta já possui um perfil")
+    profile = Profile(user_id=user_id)
     # Placeholder atÃ© o currículo ser extraÃ­do e a pessoa confirmar nome/profissÃ£o reais no fim do wizard.
     version = ProfileVersion(profile_id=profile.id, number=1, label="Rascunho sem currículo", profession="A definir")
     profile.current_version_id = version.id
@@ -132,6 +137,7 @@ def _cascade_delete_profile(session: Session, profile: Profile) -> None:
         session.exec(delete(ResumeUpload).where(col(ResumeUpload.session_id).in_(onboarding_ids)))
     session.exec(delete(OnboardingSession).where(OnboardingSession.profile_id == profile_id))
     session.exec(delete(ProfileSettings).where(ProfileSettings.profile_id == profile_id))
+    session.exec(delete(UsageEvent).where(UsageEvent.profile_id == profile_id))
     session.exec(delete(ProfileVersion).where(ProfileVersion.profile_id == profile_id))
     session.delete(profile)
     session.commit()
@@ -180,7 +186,7 @@ def extract_resume_text(filename: str, media_type: str, content: bytes) -> str:
                 raise ValueError("assinatura DOCX invÃ¡lida")
             text = "\n".join(paragraph.text for paragraph in Document(BytesIO(content)).paragraphs)
     except (BadZipFile, ValueError, OSError) as exc:
-        raise HTTPException(status_code=422, detail="NÃ£o foi possÃ­vel ler o currículo enviado") from exc
+        raise HTTPException(status_code=422, detail="Não foi possível ler o currículo enviado") from exc
     text = text.strip()
     if not text:
         raise HTTPException(status_code=422, detail="O currículo nÃ£o possui texto extraÃ­vel")
@@ -338,7 +344,7 @@ def confirm_session(session: Session, profile_id: str, onboarding_id: str, data:
     version = ProfileVersion(profile_id=profile.id, number=current.number + 1, label=data.label, profession=data.profession, target_roles=data.target_roles, locations=data.locations, work_models=data.work_models, known_gaps=known_gaps, salary_min_brl=data.salary_min_brl, salary_max_brl=data.salary_max_brl, attributes=data.attributes, confirmed_at=datetime.now(UTC))
     settings = session.get(ProfileSettings, profile.id)
     if settings is None:
-        raise HTTPException(status_code=500, detail="ConfiguraÃ§Ã£o do perfil ausente")
+        raise HTTPException(status_code=500, detail="Configuração do perfil ausente")
     settings.application_mode = data.application_mode
     profile.status = ProfileStatus.ACTIVE
     profile.current_version_id = version.id

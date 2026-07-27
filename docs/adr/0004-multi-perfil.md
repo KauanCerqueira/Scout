@@ -1,6 +1,6 @@
 # ADR 0004 — Multi-perfil isolado, único operador
 
-Status: Aceito
+Status: Substituído pelo [ADR 0008](0008-user-profile-saas.md)
 
 ## Contexto
 

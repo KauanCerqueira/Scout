@@ -1,6 +1,6 @@
-from rq import cron
+"""No scheduled jobs.
 
-from .tasks import enqueue_daily_discovery
-
-# 11:00 UTC = 08:00 em BrasÃ­lia durante o horÃ¡rio padrÃ£o atual.
-cron.register(enqueue_daily_discovery, "scout-discovery", cron="0 11 * * *", job_timeout=900)
+Discovery is deliberately started on demand from the Scout panel. Keeping this
+module importable avoids breaking existing worker startup scripts while making
+the absence of a fixed schedule explicit.
+"""

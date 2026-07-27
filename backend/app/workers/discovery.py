@@ -12,6 +12,7 @@ from sqlmodel import Session, select
 from playwright.sync_api import sync_playwright
 
 from ..core.evaluation_service import evaluate_job
+from ..core.job_quality import looks_like_real_job
 from ..core.models import ProfilePlatformConfig, ProfileStatus, SourceHealth
 from ..core.schemas import EvaluationCreate, JobCreate
 from ..core.services import get_current_version_or_404, get_profile_or_404
@@ -33,6 +34,7 @@ class DiscoveredJob:
     source: str
     url: str
     title: str
+    company: str | None
     location: str | None
     work_model: str | None
     description: str
@@ -56,13 +58,14 @@ def parse_jobs(platform: str, html: str, base_url: str) -> list[DiscoveredJob]:
                 source=platform,
                 url=urljoin(base_url, str(link.get("href"))),
                 title=title.get_text(" ", strip=True),
+                company=(card.select_one("[data-company]").get_text(" ", strip=True) if card.select_one("[data-company]") else None),
                 location=(card.select_one("[data-location]").get_text(" ", strip=True) if card.select_one("[data-location]") else None),
                 work_model=(card.select_one("[data-work-model]").get_text(" ", strip=True) if card.select_one("[data-work-model]") else None),
                 description=description.get_text(" ", strip=True) if description else title.get_text(" ", strip=True),
             )
         )
     if not jobs:
-        raise ValueError("Nenhuma vaga reconhecida; possÃ­vel mudanÃ§a de HTML")
+        raise ValueError("Nenhuma vaga reconhecida; possível mudança de HTML")
     return jobs
 
 
@@ -87,10 +90,12 @@ def fetch_public_jobs(platform: str, query: str, location: str = "Brasil") -> li
         title = " ".join(str(row.get("title", "")).split())[:300]
         if not href or not title or href in seen:
             continue
+        if not looks_like_real_job(title, href):
+            continue
         seen.add(href)
-        jobs.append(DiscoveredJob(platform, href, title, location, None, " ".join(str(row.get("context", title)).split())[:10_000]))
+        jobs.append(DiscoveredJob(platform, href, title, None, location, None, " ".join(str(row.get("context", title)).split())[:10_000]))
     if not jobs:
-        raise ValueError("Nenhuma vaga reconhecida; possÃ­vel mudanÃ§a de HTML")
+        raise ValueError("Nenhuma vaga reconhecida; possível mudança de HTML")
     return jobs
 
 
@@ -164,7 +169,7 @@ def run_public_discovery(session: Session, profile_id: str, platform: str) -> li
         raise
     # Normalize the browser result into the same tested parser contract.
     cards = "".join(
-        f'<article data-scout-job><a href="{escape(job.url, quote=True)}"><span data-title>{escape(job.title)}</span></a><span data-location>{escape(job.location or "")}</span><p data-description>{escape(job.description)}</p></article>'
+        f'<article data-scout-job><a href="{escape(job.url, quote=True)}"><span data-title>{escape(job.title)}</span></a><span data-company>{escape(job.company or "")}</span><span data-location>{escape(job.location or "")}</span><p data-description>{escape(job.description)}</p></article>'
         for job in jobs
     )
     return run_discovery_from_html(session, profile_id, platform, cards, SEARCH_URLS[platform])

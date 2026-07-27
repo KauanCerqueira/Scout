@@ -43,8 +43,8 @@ def get_current_version_or_404(session: Session, profile: Profile) -> ProfileVer
     return version
 
 
-def create_draft(session: Session, data: ProfileDraftCreate) -> ProfileRead:
-    profile = Profile()
+def create_draft(session: Session, data: ProfileDraftCreate, user_id: str | None = None) -> ProfileRead:
+    profile = Profile(user_id=user_id)
     version = ProfileVersion(profile_id=profile.id, number=1, **data.model_dump())
     profile.current_version_id = version.id
     settings = ProfileSettings(profile_id=profile.id)
@@ -56,8 +56,11 @@ def create_draft(session: Session, data: ProfileDraftCreate) -> ProfileRead:
     return _profile_read(profile, version)
 
 
-def list_profiles(session: Session) -> list[ProfileRead]:
-    profiles = session.exec(select(Profile).order_by(Profile.created_at.desc())).all()
+def list_profiles(session: Session, user_id: str | None = None) -> list[ProfileRead]:
+    statement = select(Profile)
+    if user_id is not None:
+        statement = statement.where(Profile.user_id == user_id)
+    profiles = session.exec(statement.order_by(Profile.created_at.desc())).all()
     result: list[ProfileRead] = []
     for profile in profiles:
         result.append(_profile_read(profile, get_current_version_or_404(session, profile)))
@@ -90,9 +93,10 @@ def create_profile_version(
         confirmed_at=datetime.now(UTC) if profile.status == ProfileStatus.ACTIVE else None,
         **data.model_dump(),
     )
+    session.add(version)
+    session.flush()
     profile.current_version_id = version.id
     profile.updated_at = datetime.now(UTC)
-    session.add(version)
     session.add(profile)
     session.add(
         AuditLog(

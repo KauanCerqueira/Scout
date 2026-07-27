@@ -24,7 +24,5 @@ if ($redisCheckExitCode -ne 0) {
 }
 
 $worker = Start-Process -FilePath "python" -ArgumentList "-m", "rq.cli", "worker", "scout-discovery", "--url", $RedisUrl -WorkingDirectory $scoutRoot -WindowStyle Hidden -PassThru
-$cron = Start-Process -FilePath "python" -ArgumentList "-m", "rq.cli", "cron", "backend.app.workers.cron_config", "--url", $RedisUrl -WorkingDirectory $scoutRoot -WindowStyle Hidden -PassThru
 
 Write-Output "Scout worker PID: $($worker.Id)"
-Write-Output "Scout cron PID: $($cron.Id)"

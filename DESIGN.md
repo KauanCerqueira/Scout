@@ -22,38 +22,38 @@ colors:
   danger-soft: "oklch(95% 0.035 25)"
 typography:
   display:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "1.75rem"
     fontWeight: 620
     lineHeight: 1.15
     letterSpacing: "-0.01em"
   stat:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "1.375rem"
     fontWeight: 590
     lineHeight: 1.2
   title:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "1.0625rem"
     fontWeight: 590
     lineHeight: 1.3
   body:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "0.9375rem"
     fontWeight: 400
     lineHeight: 1.55
   control:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 510
     lineHeight: 1.4
   caption:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "0.8125rem"
     fontWeight: 400
     lineHeight: 1.4
   label:
-    fontFamily: "Inter Variable, Inter, system-ui, sans-serif"
+    fontFamily: "Manrope Variable, Manrope, Avenir Next, system-ui, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 510
     letterSpacing: "0.04em"
@@ -115,7 +115,7 @@ its appearance is always meaningful, never decorative.
   símbolo isolado identifica favicon e espaços compactos.
 - One accent for action (signal indigo), one for attention (amber) — never mixed.
 - Flat surfaces, hairline borders, no drop shadows at rest.
-- Inter throughout; weight does the differentiating, not a second typeface.
+- Manrope throughout; weight does the differentiating, not a second typeface.
 - Status is always visible before detail — a strip at the top answers "is
   everything OK" before the visitor scrolls to anything else.
 
@@ -157,7 +157,7 @@ human." If a state is not asking for attention, it does not get amber.
 
 ## Typography
 
-**Body Font:** Inter Variable (fallback: Inter, system-ui, sans-serif)
+**Body Font:** Manrope Variable (fallback: Avenir Next, system-ui, sans-serif)
 
 **Character:** A single, disciplined sans carries every role. Weight and size
 differentiate, not a second typeface — labels lean on a custom 510 weight (between
@@ -183,7 +183,7 @@ mode carries more type steps than a brand page, and the steps stay legible
 because weight (400 / 510 / 590 / 620), not just size, does the differentiating.
 
 ### Named Rules
-**The One Family Rule.** Every element uses Inter. A second family is never
+**The One Family Rule.** Every element uses Manrope. A second family is never
 introduced, including for data or numerals.
 
 ## Layout

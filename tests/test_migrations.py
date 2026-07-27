@@ -18,6 +18,9 @@ REVISIONS = [
     "0005_submission_state_machine",
     "0006_align_legacy_schema",
     "0007_unique_evaluation_snapshots",
+    "0008_discovery_runs",
+    "0009_job_company",
+    "0010_user_owned_saas",
 ]
 
 
@@ -44,7 +47,7 @@ def test_fresh_database_reaches_head_is_idempotent_and_has_no_drift(tmp_path) ->
     _assert_ok(_alembic(database, "upgrade", "head"))
     current = _alembic(database, "current")
     _assert_ok(current)
-    assert "0007_unique_evaluation_snapshots (head)" in current.stdout
+    assert "0010_user_owned_saas (head)" in current.stdout
     _assert_ok(_alembic(database, "check"))
 
 
@@ -55,7 +58,7 @@ def test_every_existing_revision_can_upgrade_to_head_without_drift(tmp_path, rev
     _assert_ok(_alembic(database, "upgrade", "head"))
     current = _alembic(database, "current")
     _assert_ok(current)
-    assert "0007_unique_evaluation_snapshots (head)" in current.stdout
+    assert "0010_user_owned_saas (head)" in current.stdout
     _assert_ok(_alembic(database, "check"))
 
 

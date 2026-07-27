@@ -6,14 +6,22 @@ import json
 
 import keyring
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from sqlmodel import Session, select
+from sqlmodel import Session, delete, select
 
 from .core.db import get_session
 from .core.constants import SUPPORTED_PLATFORMS
-from .core.models import AuditLog, ProfilePlatformConfig
+from .core.models import AuditLog, Profile, ProfilePlatformConfig, Subscription, UsageEvent, User, UserSession
+from .core.auth import (
+    authenticate_user,
+    current_user_optional,
+    end_session,
+    register_user,
+    require_current_user,
+    start_session,
+)
 from .core.schemas import (
     ProfileDraftCreate,
     ProfileRead,
@@ -46,6 +54,14 @@ from .core.schemas import (
     PlatformConfigUpdate,
     ManualJobCreate,
     PlatformCredentialWrite,
+    DiscoveryRunRead,
+    OpportunityRead,
+    ApplicationSummaryRead,
+    LoginCreate,
+    RegisterCreate,
+    SubscriptionRead,
+    UsageSummaryRead,
+    UserRead,
 )
 from .core.submission import prepare_application
 from .core.evaluation_service import evaluate_job, generate_materials, get_resume_for_profile
@@ -82,8 +98,52 @@ from .core.services import (
     list_profile_versions,
     update_settings,
 )
+from .core.discovery_service import (
+    create_discovery_run,
+    get_discovery_run,
+    get_opportunity,
+    latest_discovery_run,
+    list_applications,
+    list_opportunities,
+)
+from .workers.tasks import discover_profile_run
+from .core.saas import (
+    activate_local_subscription,
+    ensure_discovery_allowed,
+    profile_for_user,
+    profile_id_for_user,
+    record_usage,
+    subscription_for_user,
+    usage_for_user,
+)
 
-app = FastAPI(title="Scout API", version="0.1.0")
+
+def enforce_profile_ownership(
+    request: Request,
+    user: User | None = Depends(current_user_optional),
+    session: Session = Depends(get_session),
+) -> None:
+    if not request.url.path.startswith("/profiles"):
+        return
+    if getattr(request.app.state, "allow_legacy_unowned_profiles", False):
+        return
+    profile_id = request.path_params.get("profile_id")
+    if profile_id is None:
+        raise HTTPException(status_code=410, detail="Use os endpoints autenticados da sua conta")
+    profile = session.get(Profile, profile_id)
+    if profile is None:
+        return
+    if user is None:
+        raise HTTPException(status_code=401, detail="Entre na sua conta para continuar")
+    if profile.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Este perfil não pertence à sua conta")
+
+
+app = FastAPI(
+    title="Scout API",
+    version="0.1.0",
+    dependencies=[Depends(enforce_profile_ownership)],
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -92,9 +152,9 @@ app.add_middleware(
         "http://localhost:3001",
         "http://127.0.0.1:3001",
     ],
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Requested-With"],
 )
 
 
@@ -106,6 +166,150 @@ def require_supported_platform(platform: str) -> None:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/auth/register", response_model=UserRead, status_code=201)
+def register(
+    data: RegisterCreate,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> UserRead:
+    user = register_user(session, data.name, data.email, data.password)
+    start_session(session, user, response)
+    return UserRead(id=user.id, name=user.name, email=user.email, status=str(user.status))
+
+
+@app.post("/auth/login", response_model=UserRead)
+def login(
+    data: LoginCreate,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> UserRead:
+    user = authenticate_user(session, data.email, data.password)
+    start_session(session, user, response)
+    return UserRead(id=user.id, name=user.name, email=user.email, status=str(user.status))
+
+
+@app.post("/auth/logout", status_code=204)
+def logout(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> None:
+    end_session(session, request, response)
+
+
+@app.get("/auth/me", response_model=UserRead)
+def auth_me(user: User = Depends(require_current_user)) -> UserRead:
+    return UserRead(id=user.id, name=user.name, email=user.email, status=str(user.status))
+
+
+@app.get("/me/profile", response_model=ProfileRead | None)
+def my_profile(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+) -> ProfileRead | None:
+    return profile_for_user(session, user)
+
+
+@app.post("/me/onboarding", response_model=OnboardingSessionRead, status_code=201)
+def create_my_onboarding(
+    data: OnboardingSessionCreate,
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+) -> OnboardingSessionRead:
+    return create_session(session, data, user.id)
+
+
+@app.get("/me/subscription", response_model=SubscriptionRead)
+def my_subscription(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+) -> SubscriptionRead:
+    return subscription_for_user(session, user)
+
+
+@app.get("/me/usage", response_model=UsageSummaryRead)
+def my_usage(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+) -> UsageSummaryRead:
+    return usage_for_user(session, user)
+
+
+@app.post("/me/subscription/activate-local", response_model=SubscriptionRead)
+def activate_my_local_subscription(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+) -> SubscriptionRead:
+    return activate_local_subscription(session, user)
+
+
+@app.delete("/me", status_code=204)
+def delete_my_account(
+    response: Response,
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+) -> None:
+    profile = profile_for_user(session, user)
+    if profile is not None:
+        delete_profile(session, profile.id)
+    session.exec(delete(UsageEvent).where(UsageEvent.user_id == user.id))
+    session.exec(delete(Subscription).where(Subscription.user_id == user.id))
+    session.exec(delete(UserSession).where(UserSession.user_id == user.id))
+    stored = session.get(User, user.id)
+    if stored is not None:
+        session.delete(stored)
+    session.commit()
+    response.delete_cookie("scout_session", path="/")
+
+
+@app.post("/me/discovery-runs", response_model=DiscoveryRunRead, status_code=202)
+def create_my_discovery_run(
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+):
+    profile_id = profile_id_for_user(session, user)
+    ensure_discovery_allowed(session, user, profile_id)
+    run, created = create_discovery_run(session, profile_id)
+    if created:
+        background_tasks.add_task(discover_profile_run, run.id)
+    record_usage(session, user.id, profile_id, "discovery_runs", f"discovery:{run.id}")
+    return run
+
+
+@app.get("/me/discovery-runs/latest", response_model=DiscoveryRunRead | None)
+def latest_my_discovery_run(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+):
+    return latest_discovery_run(session, profile_id_for_user(session, user))
+
+
+@app.get("/me/discovery-runs/{run_id}", response_model=DiscoveryRunRead)
+def get_my_discovery_run(
+    run_id: str,
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+):
+    return get_discovery_run(session, profile_id_for_user(session, user), run_id)
+
+
+@app.get("/me/opportunities", response_model=list[OpportunityRead])
+def my_opportunities(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+):
+    return list_opportunities(session, profile_id_for_user(session, user))
+
+
+@app.get("/me/applications", response_model=list[ApplicationSummaryRead])
+def my_applications(
+    user: User = Depends(require_current_user),
+    session: Session = Depends(get_session),
+):
+    return list_applications(session, profile_id_for_user(session, user))
 
 
 @app.post("/profiles/{profile_id}/evaluations", response_model=EvaluationRead, status_code=201)
@@ -133,6 +337,53 @@ def download_resume(profile_id: str, resume_id: str, session: Session = Depends(
 @app.post("/profiles/{profile_id}/applications", response_model=ApplicationRead, status_code=201)
 def create_application(profile_id: str, data: ApplicationCreate, session: Session = Depends(get_session)):
     return prepare_application(session, profile_id, data)
+
+
+@app.get("/profiles/{profile_id}/applications", response_model=list[ApplicationSummaryRead])
+def read_applications(profile_id: str, session: Session = Depends(get_session)):
+    return list_applications(session, profile_id)
+
+
+@app.post("/profiles/{profile_id}/discovery-runs", response_model=DiscoveryRunRead, status_code=202)
+def create_profile_discovery_run(
+    profile_id: str,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+):
+    run, created = create_discovery_run(session, profile_id)
+    if created:
+        background_tasks.add_task(discover_profile_run, run.id)
+    return run
+
+
+@app.get("/profiles/{profile_id}/discovery-runs/latest", response_model=DiscoveryRunRead | None)
+def read_latest_profile_discovery_run(profile_id: str, session: Session = Depends(get_session)):
+    return latest_discovery_run(session, profile_id)
+
+
+@app.get("/profiles/{profile_id}/discovery-runs/{run_id}", response_model=DiscoveryRunRead)
+def read_profile_discovery_run(profile_id: str, run_id: str, session: Session = Depends(get_session)):
+    return get_discovery_run(session, profile_id, run_id)
+
+
+@app.get("/profiles/{profile_id}/opportunities", response_model=list[OpportunityRead])
+def read_opportunities(
+    profile_id: str,
+    include_manual: bool = False,
+    limit: int = 100,
+    session: Session = Depends(get_session),
+):
+    return list_opportunities(
+        session,
+        profile_id,
+        include_manual=include_manual,
+        limit=min(max(1, limit), 200),
+    )
+
+
+@app.get("/profiles/{profile_id}/opportunities/{evaluation_id}", response_model=OpportunityRead)
+def read_opportunity(profile_id: str, evaluation_id: str, session: Session = Depends(get_session)):
+    return get_opportunity(session, profile_id, evaluation_id)
 
 
 @app.get("/profiles/{profile_id}/platforms", response_model=list[PlatformConfigRead])

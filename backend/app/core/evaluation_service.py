@@ -29,7 +29,7 @@ DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingm
 
 
 def _job_hash(job: Job) -> str:
-    value = "\n".join([job.source, job.url, job.title, job.location or "", job.work_model or "", job.description or "", str(job.salary_min_brl or ""), str(job.salary_max_brl or "")])
+    value = "\n".join([job.source, job.url, job.title, job.company or "", job.location or "", job.work_model or "", job.description or "", str(job.salary_min_brl or ""), str(job.salary_max_brl or "")])
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
@@ -41,7 +41,7 @@ def evaluate_job(session: Session, profile_id: str, data: EvaluationCreate) -> E
     version = get_current_version_or_404(session, profile)
     settings = session.get(ProfileSettings, profile_id)
     if settings is None:
-        raise HTTPException(status_code=500, detail="ConfiguraÃ§Ã£o do perfil ausente")
+        raise HTTPException(status_code=500, detail="Configuração do perfil ausente")
     job = session.exec(select(Job).where(Job.source == data.job.source, Job.url == data.job.url)).first()
     if job is None:
         job = Job(**data.job.model_dump())
@@ -91,13 +91,13 @@ def _confirmed_lines(attributes: dict) -> list[str]:
 
 def build_resume_bytes(version: ProfileVersion, job: Job) -> bytes:
     document = Document()
-    document.core_properties.title = f"CurrÃ­culo - {version.label}"
+    document.core_properties.title = f"Currículo - {version.label}"
     document.add_heading(version.label, level=1)
     document.add_paragraph(version.profession)
     if version.target_roles:
         document.add_heading("Objetivo", level=2)
         document.add_paragraph(", ".join(version.target_roles))
-    document.add_heading("ExperiÃªncia e qualificaÃ§Ãµes confirmadas", level=2)
+    document.add_heading("Experiência e qualificações confirmadas", level=2)
     lines = _confirmed_lines(version.attributes)
     job_terms = {term for term in (job.description or job.title).casefold().split() if len(term) >= 4}
     lines.sort(key=lambda line: sum(term in line.casefold() for term in job_terms), reverse=True)
@@ -162,7 +162,7 @@ def generate_materials(session: Session, profile_id: str, evaluation_id: str, da
 def get_resume_for_profile(session: Session, profile_id: str, resume_id: str) -> tuple[GeneratedResume, Path]:
     resume = session.get(GeneratedResume, resume_id)
     if resume is None or resume.profile_id != profile_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CurrÃ­culo nÃ£o encontrado")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Currículo não encontrado")
     storage_root = Path(os.getenv("SCOUT_STORAGE_DIR", ".scout-storage")).resolve()
     path = (storage_root / resume.storage_key).resolve()
     if storage_root not in path.parents or not path.is_file():

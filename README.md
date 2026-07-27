@@ -1,7 +1,8 @@
 # Scout
 
-Sistema local multi-perfil para discovery, avaliação e candidatura assistida a
-vagas. A documentação de produto e arquitetura está em [docs/README.md](docs/README.md).
+SaaS individual para descoberta, avaliação e candidatura assistida a vagas.
+Cada conta possui um único perfil profissional, com sessão, assinatura e dados
+isolados. A documentação de produto e arquitetura está em [docs/README.md](docs/README.md).
 
 ## Desenvolvimento local
 
@@ -23,8 +24,8 @@ npm.cmd run dev
 ```
 
 O Next.js usa `3000` ou `3001` quando a primeira porta está ocupada. A API
-continua em `8000`. Redis deve rodar no WSL para workers e agendamento; API e
-painel podem ser usados sem Redis durante edição e testes locais.
+continua em `8000`. A busca iniciada pelo painel roda em segundo plano na
+própria API; Redis/RQ permanece disponível para execução distribuída opcional.
 
 ### Redis e workers no Windows
 
@@ -41,16 +42,12 @@ habilitado para iniciar com a distro, mas uma distro WSL parada não é iniciada
 por uma conexão TCP do Windows; execute sempre o primeiro comando antes do
 worker após reiniciar o Windows ou encerrar o WSL.
 
-Para iniciar Redis, worker e agendador diário juntos (processos ocultos):
+Para iniciar Redis e um worker distribuído opcional (processo oculto):
 
 ```powershell
 cd A:\Scout
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\start-workers.ps1
 ```
 
-Para enfileirar uma rodada imediatamente (funciona mesmo quando a pasta de
-scripts do Python do usuário não está no `PATH`):
-
-```powershell
-python -m backend.app.workers.cli
-```
+As rodadas são iniciadas pelo botão **Buscar vagas agora** no painel. Não há
+agendamento por horário.

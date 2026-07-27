@@ -20,57 +20,56 @@ export function PublicLanding({
       <section className="marketing-hero">
         <div className="marketing-hero-copy">
           <span className="marketing-kicker">Scout</span>
-          <h1>Descubra quais vagas realmente fazem sentido para voce antes de perder tempo se candidatando.</h1>
+          <h1>Encontre as vagas que realmente combinam com você.</h1>
           <p className="marketing-lead">
-            Envie seu curriculo, entenda seu perfil, veja o fit de uma vaga real e gere materiais
-            melhores sem inventar experiencia.
+            O Scout busca oportunidades em diferentes fontes, compara cada vaga com seu perfil
+            e mostra onde vale a pena investir seu tempo.
           </p>
           <div className="marketing-actions">
-            <a className="marketing-primary" href="#testar-curriculo">Testar com curriculo</a>
+            <a className="marketing-primary" href="#testar-curriculo">Criar meu perfil de busca</a>
             <a className="marketing-secondary" href="#como-funciona">Ver como funciona</a>
           </div>
           <p className="marketing-meta">
-            Para quem esta procurando emprego e quer mais clareza sobre fit, faixa salarial e
-            qualidade da candidatura.
+            Você continua no controle: nenhuma candidatura é enviada só porque uma vaga foi encontrada.
           </p>
         </div>
 
         <div className="marketing-preview" aria-label="Previa do resultado do Scout">
           <div className="preview-stack">
             <article className="preview-card preview-card-muted">
-              <span className="preview-tag">Outra vaga</span>
+              <span className="preview-tag">Encontrada hoje</span>
               <strong>Analista administrativo pleno</strong>
-              <p>Fit medio · salario em revisao</p>
+              <p>Bom potencial · modelo híbrido</p>
             </article>
 
             <article className="preview-card preview-card-main">
               <div className="preview-header">
-                <span className="preview-tag preview-tag-strong">Vaga em foco</span>
-                <span className="preview-score">84/100 · forte match</span>
+                <span className="preview-tag preview-tag-strong">Recomendada para você</span>
+                <span className="preview-score">84/100</span>
               </div>
-              <strong>Assistente juridico · contencioso civel</strong>
-              <p className="preview-salary">Faixa inicial: R$ 3.800 a R$ 5.200</p>
+              <strong>Assistente jurídico · contencioso cível</strong>
+              <p className="preview-salary">Empresa Aurora · R$ 3.800 a R$ 5.200</p>
               <div className="preview-columns">
                 <div>
-                  <span className="label">Oportunidades</span>
+                  <span className="label">Por que vale olhar</span>
                   <ul>
-                    <li>Experiencia compativel com rotina juridica</li>
-                    <li>Boa aderencia aos requisitos centrais da vaga</li>
+                    <li>Experiência compatível com a rotina jurídica</li>
+                    <li>4 requisitos centrais atendidos</li>
                   </ul>
                 </div>
                 <div>
-                  <span className="label">Ponto de atencao</span>
+                  <span className="label">Antes de seguir</span>
                   <ul>
-                    <li>Vale reforcar experiencia com peticoes e prazos</li>
+                    <li>Revise sua experiência com petições e prazos</li>
                   </ul>
                 </div>
               </div>
             </article>
 
             <article className="preview-card preview-card-muted">
-              <span className="preview-tag">Outra vaga</span>
+              <span className="preview-tag">Encontrada ontem</span>
               <strong>Assistente comercial remoto</strong>
-              <p>Baixo fit · gaps relevantes</p>
+              <p>Baixa compatibilidade · gaps relevantes</p>
             </article>
           </div>
         </div>
@@ -79,23 +78,23 @@ export function PublicLanding({
       <section className="marketing-section" id="como-funciona">
         <div className="marketing-section-head">
           <span className="marketing-kicker">Como funciona</span>
-          <h2>Veja valor rapido, sem onboarding longo.</h2>
+          <h2>Da busca à candidatura, sem perder o controle.</h2>
         </div>
         <div className="steps-grid">
           <article className="step-card">
             <span className="step-index">1</span>
-            <h3>Envie seu curriculo</h3>
-            <p>O Scout le seu curriculo para entender seu perfil e o que faz sentido para voce.</p>
+            <h3>Defina o que você procura</h3>
+            <p>Envie seu currículo e confirme cargos, localidades, modelos de trabalho e faixa salarial.</p>
           </article>
           <article className="step-card">
             <span className="step-index">2</span>
-            <h3>Veja seu perfil e o fit da vaga</h3>
-            <p>Voce entende melhor em quais vagas vale a pena investir tempo e qual faixa faz sentido considerar.</p>
+            <h3>Deixe o Scout procurar</h3>
+            <p>Inicie uma busca quando quiser. O Scout consulta as fontes e organiza as melhores oportunidades.</p>
           </article>
           <article className="step-card">
             <span className="step-index">3</span>
-            <h3>Gere materiais melhores</h3>
-            <p>Quando a vaga combina com voce, o Scout ajuda a montar uma candidatura melhor sem inventar experiencia.</p>
+            <h3>Decida com contexto</h3>
+            <p>Entenda os pontos fortes, revise os riscos e prepare uma candidatura específica apenas quando valer a pena.</p>
           </article>
         </div>
       </section>
@@ -103,21 +102,21 @@ export function PublicLanding({
       <section className="marketing-section">
         <div className="marketing-two-up">
           <article className="marketing-proof">
-            <span className="marketing-kicker">O que voce ve</span>
-            <h2>Uma resposta pratica antes de mais uma candidatura no escuro.</h2>
+            <span className="marketing-kicker">O que você recebe</span>
+            <h2>Uma lista priorizada, não mais um mural infinito de vagas.</h2>
             <p>
-              Em vez de sair se candidatando sem criterio, voce ve o fit da vaga, entende os
-              pontos fortes do seu perfil e enxerga o que melhorar antes de enviar sua candidatura.
+              Cada oportunidade chega com empresa, faixa salarial quando disponível, compatibilidade,
+              motivos para considerar e pontos que merecem revisão.
             </p>
           </article>
 
           <article className="marketing-pains">
-            <span className="marketing-kicker">Dores reais</span>
-            <h2>As duvidas que mais travam quem esta procurando emprego.</h2>
+            <span className="marketing-kicker">Menos trabalho vazio</span>
+            <h2>O Scout reduz as decisões repetitivas da busca por emprego.</h2>
             <ul className="pain-list">
-              <li>Voce nao sabe quanto pode pedir ou aceitar por vaga.</li>
-              <li>Voce nao sabe se o curriculo esta ajudando ou atrapalhando.</li>
-              <li>Voce nao sabe em quais vagas realmente vale a pena se candidatar.</li>
+              <li>Você não precisa abrir dezenas de abas para comparar oportunidades.</li>
+              <li>Você entende rapidamente por que uma vaga foi recomendada.</li>
+              <li>Você acompanha o próximo passo de cada candidatura em um só lugar.</li>
             </ul>
           </article>
         </div>
@@ -183,10 +182,10 @@ export function PublicLanding({
       <section className="marketing-section marketing-upload" id="testar-curriculo">
         <div className="marketing-upload-head">
           <span className="marketing-kicker">Comece aqui</span>
-          <h2>Envie seu curriculo para iniciar sua primeira analise.</h2>
+          <h2>Crie seu perfil e encontre suas primeiras oportunidades.</h2>
           <p>
-            O Scout usa seu curriculo para entender seu perfil, avaliar o fit de uma vaga real e
-            gerar materiais melhores sem inventar experiencia.
+            O Scout usa seu currículo para iniciar seu perfil de busca. Você revisa tudo antes da
+            primeira rodada e pode alterar suas preferências quando quiser.
           </p>
         </div>
         <form onSubmit={onSendResume} className="marketing-upload-card">
@@ -204,10 +203,10 @@ export function PublicLanding({
               <span className="file-picker-name">{resumeFile ? resumeFile.name : "Nenhum arquivo selecionado"}</span>
             </span>
           </label>
-          <p className="hint">Voce cria sua conta no proximo passo, quando sua analise estiver em andamento.</p>
+          <p className="hint">No próximo passo você confirma o que deseja encontrar. Nenhuma candidatura será enviada.</p>
           <button disabled={uploading} className="marketing-submit">
             {uploading && <span className="spinner" />}
-            {uploading ? "Preparando sua analise..." : "Continuar"}
+            {uploading ? "Preparando seu perfil..." : "Criar meu perfil de busca"}
           </button>
         </form>
       </section>
@@ -229,7 +228,7 @@ export function PublicLanding({
             </details>
             <details>
               <summary>O Scout envia candidatura automaticamente?</summary>
-              <p>A experiencia inicial foca primeiro em clareza, fit e material. O produto nao se posiciona como bot generico de candidatura em massa.</p>
+              <p>Você escolhe entre revisão manual e modo automático, define um teto diário e pode pausar todos os envios a qualquer momento. Encontrar uma vaga nunca dispara uma candidatura por si só.</p>
             </details>
             <details>
               <summary>O que esta incluido no teste inicial?</summary>

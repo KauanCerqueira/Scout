@@ -42,8 +42,9 @@ comportamento de retry/desativação de fonte quando o HTML de um site muda.
 - Os conectores usam Playwright somente nas páginas públicas, sem login, e
   normalizam links de vaga para um contrato comum. Alteração que resulte em
   zero cards conta como falha de parsing.
-- Três falhas consecutivas desabilitam globalmente apenas aquela fonte. O
-  worker diário é agendado por Redis/RQ às 08:00 de Brasília e recebe somente
-  `perfil_id` e plataforma.
+- Três falhas consecutivas desabilitam globalmente apenas aquela fonte. As
+  rodadas são iniciadas sob demanda pelo painel, sem horário fixo. No modo
+  local, a API executa a rodada em segundo plano; Redis/RQ fica disponível
+  como alternativa de execução distribuída.
 - As fixtures atuais validam o contrato comum. A captura de HTML real e os
   seletores finais permanecem parte da validação controlada do Loop 6.

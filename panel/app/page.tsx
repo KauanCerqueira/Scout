@@ -4,10 +4,14 @@ import { FormEvent, startTransition, useEffect, useState } from "react";
 import Image from "next/image";
 import { api, request } from "./lib/api";
 import type {
+  ApplicationSummary,
+  AuthUser,
   Audit,
+  DiscoveryRun,
   Evaluation,
   Materials,
   Notice,
+  Opportunity,
   Platform,
   PlatformField,
   Profile,
@@ -16,35 +20,39 @@ import type {
   Review,
   Safety,
   SourceHealth,
+  Subscription,
+  UsageSummary,
   Wizard,
 } from "./lib/types";
-import { normalizeAttributes, questionKey, split, stringList } from "./lib/format";
+import { isWorkModel, normalizeAttributes, questionKey, split, stringList } from "./lib/format";
 import { Feedback } from "./components/Feedback";
 import { ConfirmDialog, type ConfirmRequest } from "./components/ConfirmDialog";
-import { StatusStrip } from "./components/StatusStrip";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type WorkspaceSection } from "./components/Sidebar";
 import { WizardPanel, type WizardForm } from "./components/Wizard";
 import { ProfileBaseCard, type ProfileForm } from "./components/ProfileBaseCard";
 import { SafetyCard } from "./components/SafetyCard";
-import { ReviewQueueCard } from "./components/ReviewQueueCard";
 import { PlatformsCard } from "./components/PlatformsCard";
 import { PlatformConfigModal } from "./components/PlatformConfigModal";
-import { ManualJobCard } from "./components/ManualJobCard";
 import { AuditCard } from "./components/AuditCard";
 import { PublicLanding } from "./components/PublicLanding";
+import { AccountGate } from "./components/AccountGate";
+import { TodayWorkspace } from "./components/TodayWorkspace";
+import { OpportunitiesWorkspace } from "./components/OpportunitiesWorkspace";
+import { ApplicationsWorkspace } from "./components/ApplicationsWorkspace";
 
-type SectionKey = "identidade" | "seguranca" | "plataformas" | "vaga" | "auditoria";
-
-const SECTIONS: { key: SectionKey; label: string }[] = [
-  { key: "identidade", label: "Identidade" },
-  { key: "seguranca", label: "Seguranca e automacao" },
-  { key: "plataformas", label: "Plataformas" },
-  { key: "vaga", label: "Vaga real" },
-  { key: "auditoria", label: "Auditoria" },
-];
+const SECTION_CONTEXT: Record<WorkspaceSection, string> = {
+  hoje: "Hoje",
+  oportunidades: "Oportunidades",
+  candidaturas: "Candidaturas",
+  perfil: "Perfil de busca",
+  configuracoes: "Configurações",
+};
 
 export default function Home() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState("");
@@ -93,13 +101,25 @@ export default function Home() {
   const [platformPending, setPlatformPending] = useState<string | null>(null);
   const [platformHealth, setPlatformHealth] = useState<Record<string, SourceHealth>>({});
   const [configuringPlatform, setConfiguringPlatform] = useState<Platform | null>(null);
-  const [activeSection, setActiveSection] = useState<SectionKey>("identidade");
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>("hoje");
   const [savingCredential, setSavingCredential] = useState(false);
   const [surface, setSurface] = useState<"landing" | "workspace">("landing");
+  const [accountGateOpen, setAccountGateOpen] = useState(false);
+  const [accountName, setAccountName] = useState("");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [accountMode, setAccountMode] = useState<"register" | "login">("register");
+  const [authenticating, setAuthenticating] = useState(false);
   const [jobTitle, setJobTitle] = useState("");
   const [jobText, setJobText] = useState("");
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [materials, setMaterials] = useState<Materials | null>(null);
+  const [discoveryRun, setDiscoveryRun] = useState<DiscoveryRun | null>(null);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
+  const [applications, setApplications] = useState<ApplicationSummary[]>([]);
+  const [selectedOpportunity, setSelectedOpportunity] = useState<Opportunity | null>(null);
+  const [manualOpportunityOpen, setManualOpportunityOpen] = useState(false);
+  const [preparingEvaluationId, setPreparingEvaluationId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [reviewError, setReviewError] = useState("");
   const [dialog, setDialog] = useState<ConfirmRequest | null>(null);
@@ -109,7 +129,8 @@ export default function Home() {
   const askConfirm = (config: ConfirmRequest) => setDialog(config);
 
   async function loadProfiles(preferred?: string) {
-    const data = await request<Profile[]>("/profiles");
+    const profile = await request<Profile | null>("/me/profile");
+    const data = profile ? [profile] : [];
     setProfiles(data);
     const saved = preferred ?? window.localStorage.getItem("scout.activeProfile");
     setSelectedId(data.find((profile) => profile.id === saved)?.id ?? data[0]?.id ?? "");
@@ -122,7 +143,19 @@ export default function Home() {
     setMaterials(null);
     setReviewError("");
 
-    const [profile, nextSafety, nextReviews, nextAudit, nextPlatforms, nextVersions, nextWizards, nextSettings] = await Promise.all([
+    const [
+      profile,
+      nextSafety,
+      nextReviews,
+      nextAudit,
+      nextPlatforms,
+      nextVersions,
+      nextWizards,
+      nextSettings,
+      nextDiscoveryRun,
+      nextOpportunities,
+      nextApplications,
+    ] = await Promise.all([
       request<Profile>(`/profiles/${profileId}`),
       request<Safety>(`/profiles/${profileId}/safety`),
       request<Review[]>(`/profiles/${profileId}/manual-review`),
@@ -131,6 +164,9 @@ export default function Home() {
       request<ProfileVersion[]>(`/profiles/${profileId}/versions`),
       request<Wizard[]>(`/profiles/${profileId}/onboarding`),
       request<ProfileSettings>(`/profiles/${profileId}/settings`).catch(() => null),
+      request<DiscoveryRun | null>("/me/discovery-runs/latest").catch(() => null),
+      request<Opportunity[]>("/me/opportunities").catch(() => []),
+      request<ApplicationSummary[]>("/me/applications").catch(() => []),
     ]);
 
     const activeVersion =
@@ -144,6 +180,10 @@ export default function Home() {
     setPlatforms(nextPlatforms);
     setVersions(nextVersions);
     setCurrentVersion(activeVersion);
+    setDiscoveryRun(nextDiscoveryRun);
+    setOpportunities(nextOpportunities);
+    setApplications(nextApplications);
+    setSelectedOpportunity(null);
 
     const healthEntries = await Promise.all(
       nextPlatforms.map((platform) => request<SourceHealth>(`/sources/${platform.platform}/health`).catch(() => null)),
@@ -160,7 +200,7 @@ export default function Home() {
       setEditLabel(activeVersion.label);
       setEditProfession(activeVersion.profession);
       setEditRoles(activeVersion.target_roles.join(", "));
-      setEditLocations(activeVersion.locations.join(", "));
+      setEditLocations(activeVersion.locations.filter((item) => !isWorkModel(item)).join(", "));
       setEditWorkModels(activeVersion.work_models.join(", "));
       setEditGaps(activeVersion.known_gaps.join(", "));
       setEditSalaryMin(activeVersion.salary_min_brl === null ? "" : String(activeVersion.salary_min_brl));
@@ -202,9 +242,11 @@ export default function Home() {
 
   function selectProfile(id: string) {
     setSelectedId(id);
+    setActiveSection("hoje");
     setNotice(null);
     setEvaluation(null);
     setMaterials(null);
+    setAccountGateOpen(false);
     startTransition(() => setSurface("workspace"));
   }
 
@@ -212,11 +254,21 @@ export default function Home() {
     setBooting(true);
     setBootError("");
     try {
+      const user = await request<AuthUser>("/auth/me");
+      setAuthUser(user);
+      const [nextSubscription, nextUsage] = await Promise.all([
+        request<Subscription>("/me/subscription"),
+        request<UsageSummary>("/me/usage"),
+      ]);
+      setSubscription(nextSubscription);
+      setUsage(nextUsage);
       const data = await loadProfiles();
       const preferredSurface = window.localStorage.getItem("scout.surface");
       if (preferredSurface === "workspace" && data.length > 0) setSurface("workspace");
-    } catch (error) {
-      setBootError((error as Error).message);
+    } catch {
+      setAuthUser(null);
+      setProfiles([]);
+      setSelectedId("");
     } finally {
       setBooting(false);
     }
@@ -234,8 +286,29 @@ export default function Home() {
   }, [selectedId]);
 
   useEffect(() => {
-    window.localStorage.setItem("scout.surface", surface);
-  }, [surface]);
+    if (!booting) window.localStorage.setItem("scout.surface", surface);
+  }, [booting, surface]);
+
+  useEffect(() => {
+    if (!selectedId || !discoveryRun || !["na_fila", "buscando"].includes(discoveryRun.status)) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const nextRun = await request<DiscoveryRun>(`/me/discovery-runs/${discoveryRun.id}`);
+        setDiscoveryRun(nextRun);
+        if (!["na_fila", "buscando"].includes(nextRun.status)) {
+          const [nextOpportunities, nextApplications] = await Promise.all([
+            request<Opportunity[]>("/me/opportunities"),
+            request<ApplicationSummary[]>("/me/applications"),
+          ]);
+          setOpportunities(nextOpportunities);
+          setApplications(nextApplications);
+        }
+      } catch (error) {
+        notify("error", (error as Error).message);
+      }
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [selectedId, discoveryRun?.id, discoveryRun?.status]);
 
   async function filterAudit(event: FormEvent) {
     event.preventDefault();
@@ -273,6 +346,16 @@ export default function Home() {
     editSalaryMin,
     editSalaryMax,
   };
+  const profileDirty = Boolean(currentVersion) && (
+    editLabel !== currentVersion?.label
+    || editProfession !== currentVersion?.profession
+    || split(editRoles).join("|") !== currentVersion?.target_roles.join("|")
+    || split(editLocations).join("|") !== currentVersion?.locations.join("|")
+    || split(editWorkModels).join("|") !== currentVersion?.work_models.join("|")
+    || split(editGaps).join("|") !== currentVersion?.known_gaps.join("|")
+    || editSalaryMin !== (currentVersion?.salary_min_brl === null ? "" : String(currentVersion?.salary_min_brl))
+    || editSalaryMax !== (currentVersion?.salary_max_brl === null ? "" : String(currentVersion?.salary_max_brl))
+  );
 
   const updateProfileForm = (field: keyof ProfileForm, value: string) => {
     const setters: Record<keyof ProfileForm, (v: string) => void> = {
@@ -327,7 +410,7 @@ export default function Home() {
           label: editLabel,
           profession: editProfession,
           target_roles: split(editRoles),
-          locations: split(editLocations),
+          locations: split(editLocations).filter((item) => !isWorkModel(item)),
           work_models: split(editWorkModels),
           known_gaps: split(editGaps),
           salary_min_brl: editSalaryMin === "" ? null : Number(editSalaryMin),
@@ -366,24 +449,88 @@ export default function Home() {
   async function sendResume(event: FormEvent) {
     event.preventDefault();
     if (!resumeFile) return;
+    if (!authUser) {
+      setAccountGateOpen(true);
+      setSurface("workspace");
+      return;
+    }
+    await beginAuthenticatedOnboarding(resumeFile);
+  }
+
+  async function beginAuthenticatedOnboarding(file: File) {
     setUploading(true);
     try {
       if (wizard && wizard.stage === "upload") {
-        await processResumeUpload(wizard, resumeFile);
+        await processResumeUpload(wizard, file);
+        setAccountGateOpen(false);
         setSurface("workspace");
         return;
       }
-      const created = await request<Wizard>("/profiles/onboarding", {
+      const created = await request<Wizard>("/me/onboarding", {
         method: "POST",
         body: JSON.stringify({ external_processing_notice_shown: true }),
       });
+      await processResumeUpload(created, file);
       await loadProfiles(created.profile_id);
-      await processResumeUpload(created, resumeFile);
+      setAccountGateOpen(false);
       setSurface("workspace");
     } catch (error) {
       notify("error", (error as Error).message);
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function submitAccount(event: FormEvent) {
+    event.preventDefault();
+    setAuthenticating(true);
+    try {
+      const user = await request<AuthUser>(accountMode === "register" ? "/auth/register" : "/auth/login", {
+        method: "POST",
+        body: JSON.stringify(accountMode === "register"
+          ? { name: accountName, email: accountEmail, password: accountPassword }
+          : { email: accountEmail, password: accountPassword }),
+      });
+      setAuthUser(user);
+      const [nextSubscription, nextUsage] = await Promise.all([
+        request<Subscription>("/me/subscription"),
+        request<UsageSummary>("/me/usage"),
+      ]);
+      setSubscription(nextSubscription);
+      setUsage(nextUsage);
+      setAccountGateOpen(false);
+      if (resumeFile) {
+        await beginAuthenticatedOnboarding(resumeFile);
+      } else {
+        await loadProfiles();
+        setSurface("workspace");
+      }
+      notify("success", accountMode === "register" ? "Sua conta individual foi criada." : "Você entrou no Scout.");
+    } catch (error) {
+      notify("error", (error as Error).message);
+    } finally {
+      setAuthenticating(false);
+    }
+  }
+
+  async function logout() {
+    await request<void>("/auth/logout", { method: "POST" });
+    setAuthUser(null);
+    setSubscription(null);
+    setUsage(null);
+    setProfiles([]);
+    setSelectedId("");
+    setWizard(null);
+    setSurface("landing");
+    notify("success", "Você saiu do Scout.");
+  }
+
+  async function activateLocalPlan() {
+    try {
+      setSubscription(await request<Subscription>("/me/subscription/activate-local", { method: "POST" }));
+      notify("success", "Plano individual ativado neste ambiente.");
+    } catch (error) {
+      notify("error", (error as Error).message);
     }
   }
 
@@ -510,8 +657,9 @@ export default function Home() {
       setWizard(confirmed);
       await loadProfiles(confirmed.profile_id);
       await loadProfileData(confirmed.profile_id);
+      setAccountGateOpen(false);
       setSurface("workspace");
-      setActiveSection("vaga");
+      setActiveSection("hoje");
       notify(
         "success",
         applicationMode === "automatico"
@@ -552,21 +700,25 @@ export default function Home() {
   }
 
   function requestDeleteProfile() {
-    if (!selectedId || !currentVersion) return;
-    const profileId = selectedId;
-    const profileLabel = currentVersion.label;
+    if (!selectedId) return;
+    const profileLabel = currentVersion?.label ?? profiles.find((profile) => profile.id === selectedId)?.label ?? "Seu perfil";
     askConfirm({
-      title: `Apagar o perfil "${profileLabel}"?`,
-      body: "Isso remove o perfil por completo: historico de versoes, candidaturas, avaliacoes, curriculos gerados e log de auditoria. Nao pode ser desfeito.",
-      confirmLabel: "Apagar perfil",
+      title: `Apagar sua conta e o perfil "${profileLabel}"?`,
+      body: "Isso remove sua conta, sessão, assinatura, perfil, versões, oportunidades, candidaturas, materiais e histórico. Não pode ser desfeito.",
+      confirmLabel: "Apagar minha conta",
       tone: "danger",
       action: async () => {
         setDeletingProfile(true);
         try {
-          await request<void>(`/profiles/${profileId}`, { method: "DELETE" });
+          await request<void>("/me", { method: "DELETE" });
+          setAuthUser(null);
+          setSubscription(null);
+          setUsage(null);
+          setProfiles([]);
           setSelectedId("");
-          await loadProfiles();
-          notify("success", `Perfil "${profileLabel}" apagado.`);
+          setCurrentVersion(null);
+          setSurface("landing");
+          notify("success", "Sua conta e seus dados foram apagados.");
         } catch (error) {
           notify("error", (error as Error).message);
         } finally {
@@ -719,15 +871,11 @@ export default function Home() {
     if (!selectedId) return;
     setEvaluating(true);
     try {
-      const result = await request<Evaluation>(`/profiles/${selectedId}/evaluations`, {
+      const result = await request<Evaluation>(`/profiles/${selectedId}/manual-jobs`, {
         method: "POST",
         body: JSON.stringify({
-          job: {
-            source: "linkedin_manual",
-            url: `manual://linkedin/${Date.now()}`,
-            title: jobTitle,
-            description: jobText,
-          },
+          title: jobTitle,
+          description: jobText,
         }),
       });
       setEvaluation(result);
@@ -740,39 +888,82 @@ export default function Home() {
     }
   }
 
-  async function generateMaterials() {
-    if (!selectedId || !evaluation) return;
+  async function generateMaterialsForEvaluation(evaluationId: string) {
+    if (!selectedId) return null;
     setGenerating(true);
     try {
-      setMaterials(
-        await request<Materials>(`/profiles/${selectedId}/evaluations/${evaluation.id}/materials`, {
+      const generated = await request<Materials>(`/profiles/${selectedId}/evaluations/${evaluationId}/materials`, {
           method: "POST",
           body: JSON.stringify({ screening_questions: ["Qual sua pretensao salarial?", "Qual sua disponibilidade?"] }),
-        }),
-      );
-      notify("success", "Curriculo e respostas gerados - revise antes de enviar.");
+        });
+      setMaterials(generated);
+      return generated;
     } catch (error) {
       notify("error", (error as Error).message);
+      return null;
     } finally {
       setGenerating(false);
     }
   }
 
-  const pendingReviewCount = reviews.filter((review) => review.status === "pendente").length;
-  const fitState =
-    evaluation?.score === null
-      ? "Sem score"
-      : evaluation && evaluation.score >= 80
-        ? "Forte match"
-        : evaluation && evaluation.score >= 60
-          ? "Bom potencial"
-          : "Baixo fit";
-  const salarySnapshot = currentVersion
-    ? [currentVersion.salary_min_brl, currentVersion.salary_max_brl].every((value) => typeof value === "number")
-      ? `R$ ${Number(currentVersion.salary_min_brl).toLocaleString("pt-BR")} a R$ ${Number(currentVersion.salary_max_brl).toLocaleString("pt-BR")}`
-      : "Defina sua faixa para melhorar a triagem"
-    : "Faixa ainda nao definida";
+  async function generateMaterials() {
+    if (!evaluation) return;
+    const generated = await generateMaterialsForEvaluation(evaluation.id);
+    if (generated) notify("success", "Currículo e respostas gerados — revise antes de usar.");
+  }
 
+  async function startDiscovery() {
+    if (!selectedId) return;
+    try {
+      const run = await request<DiscoveryRun>("/me/discovery-runs", { method: "POST" });
+      setDiscoveryRun(run);
+      setUsage(await request<UsageSummary>("/me/usage"));
+      notify("success", "Busca iniciada. O Scout mostrará o progresso enquanto consulta as fontes.");
+    } catch (error) {
+      notify("error", (error as Error).message);
+    }
+  }
+
+  function openOpportunity(opportunity: Opportunity) {
+    setSelectedOpportunity(opportunity);
+    setManualOpportunityOpen(false);
+    setActiveSection("oportunidades");
+  }
+
+  async function prepareOpportunity(opportunity: Opportunity) {
+    if (!selectedId || opportunity.application_status) return;
+    setPreparingEvaluationId(opportunity.evaluation_id);
+    try {
+      const generated = await generateMaterialsForEvaluation(opportunity.evaluation_id);
+      if (!generated) return;
+      const application = await request<ApplicationSummary>(`/profiles/${selectedId}/applications`, {
+        method: "POST",
+        body: JSON.stringify({
+          evaluation_id: opportunity.evaluation_id,
+          platform: opportunity.source,
+          resume_id: generated.resume.id,
+        }),
+      });
+      const nextOpportunity = {
+        ...opportunity,
+        has_materials: true,
+        application_status: application.status,
+      };
+      setSelectedOpportunity(nextOpportunity);
+      setOpportunities((current) => current.map((item) => item.evaluation_id === opportunity.evaluation_id ? nextOpportunity : item));
+      setApplications(await request<ApplicationSummary[]>(`/profiles/${selectedId}/applications`));
+      await loadProfileData(selectedId);
+      setSelectedOpportunity(nextOpportunity);
+      setActiveSection("candidaturas");
+      notify("success", "Candidatura preparada e encaminhada conforme o modo seguro do seu perfil.");
+    } catch (error) {
+      notify("error", (error as Error).message);
+    } finally {
+      setPreparingEvaluationId(null);
+    }
+  }
+
+  const pendingReviewCount = reviews.filter((review) => review.status === "pendente").length;
   const renderWorkspaceContent = () => {
     if (booting) {
       return (
@@ -794,7 +985,24 @@ export default function Home() {
       );
     }
 
-    if (wizard && wizard.stage !== "confirmado") {
+    if (accountGateOpen) {
+      return (
+        <AccountGate
+          name={accountName}
+          email={accountEmail}
+          password={accountPassword}
+          onName={setAccountName}
+          onEmail={setAccountEmail}
+          onPassword={setAccountPassword}
+          onSubmit={submitAccount}
+          mode={accountMode}
+          onMode={setAccountMode}
+          pending={authenticating}
+        />
+      );
+    }
+
+    if (wizard && wizard.stage !== "confirmado" && activeSection !== "configuracoes") {
       return (
         <WizardPanel
           wizard={wizard}
@@ -829,71 +1037,129 @@ export default function Home() {
 
     return (
       <>
-        <StatusStrip safety={safety} mode={settings?.application_mode ?? null} pendingReviewCount={pendingReviewCount} />
+        {activeSection === "hoje" && (
+          <TodayWorkspace
+            profile={currentVersion}
+            safety={safety}
+            pendingReviewCount={pendingReviewCount}
+            run={discoveryRun}
+            opportunities={opportunities}
+            applications={applications}
+            onStartDiscovery={startDiscovery}
+            onOpenOpportunities={() => {
+              setSelectedOpportunity(null);
+              setActiveSection("oportunidades");
+            }}
+            onOpenOpportunity={openOpportunity}
+            onOpenCandidaturas={() => setActiveSection("candidaturas")}
+            onOpenConfiguracoes={() => setActiveSection("configuracoes")}
+          />
+        )}
 
-        <section className="workspace-hero-grid" aria-label="Resumo inicial do perfil">
-          <article className="card workspace-priority-card">
-            <span className="marketing-kicker">Proxima acao</span>
-            <h2>{evaluation ? "Continue nesta vaga e avance para o material." : "Analise uma vaga real para ver o primeiro fit do seu perfil."}</h2>
-            <p>
-              {evaluation
-                ? `Resultado atual: ${fitState}. O proximo passo mais util agora e transformar essa leitura em material de candidatura.`
-                : "Cole o titulo e a descricao de uma vaga real para ver o fit, entender riscos e decidir se vale seguir com a candidatura."}
-            </p>
-            <div className="workspace-priority-actions">
-              <button type="button" onClick={() => setActiveSection("vaga")}>
-                {evaluation ? "Voltar para esta vaga" : "Analisar uma vaga real"}
-              </button>
-              {materials && (
-                <button type="button" className="secondary" onClick={() => setActiveSection("vaga")}>
-                  Ver meus materiais
-                </button>
-              )}
-            </div>
-          </article>
+        {activeSection === "oportunidades" && (
+          <OpportunitiesWorkspace
+            opportunities={opportunities}
+            selected={selectedOpportunity}
+            preparingId={preparingEvaluationId}
+            onSelect={openOpportunity}
+            onPrepare={prepareOpportunity}
+            onBack={() => setSelectedOpportunity(null)}
+            manualOpen={manualOpportunityOpen}
+            onToggleManual={() => {
+              setManualOpportunityOpen((current) => !current);
+              setSelectedOpportunity(null);
+            }}
+            profileId={selectedId}
+            jobTitle={jobTitle}
+            jobText={jobText}
+            onJobTitle={setJobTitle}
+            onJobText={setJobText}
+            evaluating={evaluating}
+            evaluation={evaluation}
+            materials={materials}
+            generating={generating}
+            onEvaluate={evaluateManualJob}
+            onGenerateMaterials={generateMaterials}
+          />
+        )}
 
-          <article className="card workspace-summary-card">
-            <span className="marketing-kicker">Seu perfil agora</span>
-            <h2>{currentVersion?.label ?? "Perfil ativo"}</h2>
-            <p className="workspace-summary-line"><strong>Cargos-alvo:</strong> {currentVersion?.target_roles.join(", ") || "Ainda sem cargos definidos"}</p>
-            <p className="workspace-summary-line"><strong>Faixa inicial:</strong> {salarySnapshot}</p>
-            <p className="workspace-summary-line"><strong>Plano e uso:</strong> teste inicial em andamento</p>
-          </article>
-        </section>
+        {activeSection === "candidaturas" && (
+          <ApplicationsWorkspace
+            applications={applications}
+            reviews={reviews}
+            onDecide={requestReviewDecision}
+          />
+        )}
 
-        <div className="section-tabs" role="tablist" aria-label="Areas do perfil">
-          {SECTIONS.map((section) => (
-            <button
-              key={section.key}
-              type="button"
-              role="tab"
-              aria-selected={activeSection === section.key}
-              className={`section-tab${activeSection === section.key ? " active" : ""}`}
-              onClick={() => setActiveSection(section.key)}
-            >
-              {section.label}
-            </button>
-          ))}
-        </div>
-
-        {activeSection === "identidade" && currentVersion && (
-          <section className="dashboard-section" aria-labelledby="section-perfil">
-            <ProfileBaseCard
-              form={profileForm}
-              onFormChange={updateProfileForm}
-              versions={versions}
-              saving={savingProfile}
-              onSave={saveProfile}
-              deleting={deletingProfile}
-              onDelete={requestDeleteProfile}
-            />
+        {activeSection === "perfil" && (
+          <section className="dashboard-section profile-search-workspace" aria-labelledby="section-profile-search">
+            <header className="workspace-page-heading">
+              <div>
+                <p className="today-greeting">Perfil de busca</p>
+                <h1 id="section-profile-search">O que o Scout deve procurar para você?</h1>
+                <p>Cargos, localizações e preferências usados para encontrar e avaliar novas oportunidades.</p>
+              </div>
+            </header>
+            {currentVersion && (
+              <ProfileBaseCard
+                form={profileForm}
+                onFormChange={updateProfileForm}
+                versions={versions}
+                saving={savingProfile}
+                onSave={saveProfile}
+                dirty={profileDirty}
+              />
+            )}
           </section>
         )}
 
-        {activeSection === "seguranca" && (
-          <section className="dashboard-section" aria-labelledby="section-seguranca">
-            <div className="grid-2">
-              <SafetyCard
+        {activeSection === "configuracoes" && (
+          <section className="dashboard-section settings-stack" aria-labelledby="section-configuracoes">
+            <header className="workspace-page-heading">
+              <div>
+                <p className="today-greeting">Configurações</p>
+                <h1 id="section-configuracoes">Sua conta e os limites do Scout</h1>
+                <p>Veja seu plano, consumo e controles de segurança em um só lugar.</p>
+              </div>
+            </header>
+            {authUser && subscription && (
+              <section className="account-plan-card" aria-labelledby="account-plan-title">
+                <div className="account-plan-heading">
+                  <div>
+                    <p className="label">Conta individual</p>
+                    <h2 id="account-plan-title">{authUser.name}</h2>
+                    <p>{authUser.email}</p>
+                  </div>
+                  <span className={`pill ${subscription.status === "ativa" ? "pill-safe" : "pill-attention"}`}>
+                    {subscription.status === "ativa" ? "Plano ativo" : "Primeiro valor grátis"}
+                  </span>
+                </div>
+                <div className="account-plan-metrics">
+                  <div>
+                    <strong>{usage?.totals.discovery_runs ?? 0}</strong>
+                    <span>buscas iniciadas</span>
+                  </div>
+                  <div>
+                    <strong>{subscription.trial_opportunity_limit}</strong>
+                    <span>oportunidades incluídas no trial</span>
+                  </div>
+                  <div>
+                    <strong>1</strong>
+                    <span>perfil profissional</span>
+                  </div>
+                </div>
+                {subscription.status !== "ativa" && (
+                  <div className="account-plan-action">
+                    <div>
+                      <strong>Continue quando o Scout provar valor.</strong>
+                      <p>A ativação está local enquanto o provedor de pagamento não é escolhido.</p>
+                    </div>
+                    <button type="button" className="primary" onClick={activateLocalPlan}>Ativar plano individual</button>
+                  </div>
+                )}
+              </section>
+            )}
+            <SafetyCard
                 safety={safety}
                 mode={settings?.application_mode ?? null}
                 dailyLimit={dailyLimit}
@@ -902,56 +1168,39 @@ export default function Home() {
                 onToggleKillSwitch={requestKillSwitchToggle}
                 onSaveDailyLimit={saveDailyLimit}
                 onChangeMode={requestModeChange}
-              />
-              <ReviewQueueCard reviews={reviews} onDecide={requestReviewDecision} />
-            </div>
-          </section>
-        )}
-
-        {activeSection === "plataformas" && (
-          <section className="dashboard-section" aria-labelledby="section-plataformas">
+            />
             <PlatformsCard
-              platforms={platforms}
-              health={platformHealth}
-              pendingKey={platformPending}
-              onToggle={requestPlatformToggle}
-              onConfigure={openPlatformConfig}
+                platforms={platforms}
+                health={platformHealth}
+                pendingKey={platformPending}
+                onToggle={requestPlatformToggle}
+                onConfigure={openPlatformConfig}
             />
-          </section>
-        )}
-
-        {activeSection === "vaga" && (
-          <section className="dashboard-section" aria-labelledby="section-vaga-manual">
-            <ManualJobCard
-              profileId={selectedId}
-              jobTitle={jobTitle}
-              jobText={jobText}
-              onJobTitle={setJobTitle}
-              onJobText={setJobText}
-              evaluating={evaluating}
-              evaluation={evaluation}
-              materials={materials}
-              generating={generating}
-              onEvaluate={evaluateManualJob}
-              onGenerateMaterials={generateMaterials}
-            />
-          </section>
-        )}
-
-        {activeSection === "auditoria" && (
-          <section className="dashboard-section" aria-labelledby="section-auditoria">
-            <AuditCard
-              audit={audit}
-              auditFrom={auditFrom}
-              auditTo={auditTo}
-              auditPlatform={auditPlatform}
-              onAuditFrom={setAuditFrom}
-              onAuditTo={setAuditTo}
-              onAuditPlatform={setAuditPlatform}
-              platforms={platforms}
-              onFilter={filterAudit}
-              onClearFilters={clearAuditFilters}
-            />
+            <details className="activity-disclosure">
+              <summary>Ver atividade técnica do Scout</summary>
+              <AuditCard
+                audit={audit}
+                auditFrom={auditFrom}
+                auditTo={auditTo}
+                auditPlatform={auditPlatform}
+                onAuditFrom={setAuditFrom}
+                onAuditTo={setAuditTo}
+                onAuditPlatform={setAuditPlatform}
+                platforms={platforms}
+                onFilter={filterAudit}
+                onClearFilters={clearAuditFilters}
+              />
+            </details>
+            <section className="danger-zone" aria-labelledby="danger-zone-title">
+              <div>
+                <p className="label">Zona de risco</p>
+                <h2 id="danger-zone-title">Apagar minha conta</h2>
+                <p>Remove acesso, assinatura, perfil e todo o histórico. Esta ação não pode ser desfeita.</p>
+              </div>
+              <button type="button" className="ghost danger" disabled={deletingProfile} onClick={requestDeleteProfile}>
+                {deletingProfile && <span className="spinner" />}{deletingProfile ? "Apagando…" : "Apagar minha conta"}
+              </button>
+            </section>
           </section>
         )}
       </>
@@ -964,14 +1213,24 @@ export default function Home() {
         <div className="brand-lockup">
           <Image className="brand-logo" src="/brand/scout-logo.png" alt="Scout" width={1444} height={469} priority />
           <span className="brand-context">
-            {surface === "workspace" ? "Painel web · candidaturas com mais clareza" : "Scout web · fit, faixa e candidatura com mais seguranca"}
+            {surface === "workspace"
+              ? SECTION_CONTEXT[activeSection]
+              : "Descoberta de vagas com mais critério"}
           </span>
         </div>
         <div className="topbar-actions">
-          {surface === "workspace" ? (
-            <button type="button" className="secondary" onClick={() => setSurface("landing")}>Ver landing</button>
-          ) : profiles.length > 0 ? (
+          {surface === "landing" && authUser && profiles.length > 0 ? (
             <button type="button" className="secondary" onClick={() => setSurface("workspace")}>Abrir painel</button>
+          ) : surface === "landing" && !authUser ? (
+            <button type="button" className="secondary" onClick={() => {
+              setAccountGateOpen(true);
+              setSurface("workspace");
+            }}>Entrar</button>
+          ) : authUser ? (
+            <div className="user-menu">
+              <span><strong>{authUser.name}</strong><small>{subscription?.status === "trial" ? "Trial por valor" : "Plano ativo"}</small></span>
+              <button type="button" className="text-button" onClick={logout}>Sair</button>
+            </div>
           ) : null}
         </div>
       </header>
@@ -993,11 +1252,11 @@ export default function Home() {
           <Sidebar
             profiles={profiles}
             selectedId={selectedId}
-            onSelectProfile={selectProfile}
-            resumeFile={resumeFile}
-            onResumeFile={setResumeFile}
-            uploading={uploading}
-            onSendResume={sendResume}
+            activeSection={activeSection}
+            onNavigate={(section) => {
+              if (section === "oportunidades") setSelectedOpportunity(null);
+              setActiveSection(section);
+            }}
           />
 
           <main className="main">
